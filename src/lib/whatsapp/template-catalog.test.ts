@@ -91,7 +91,7 @@ describe('catalog', () => {
 
     const otp = (await getCatalogStatuses('acc1')).find((s) => s.name === 'booking_otp');
 
-    expect(otp?.error).toMatch(/hasn't allowed Salonify to create templates/);
+    expect(otp?.error).toMatch(/hasn't allowed Parlomate to create templates/);
   });
 });
 
@@ -212,7 +212,7 @@ describe('submitCatalogTemplates', () => {
     const statuses = await submitCatalogTemplates('acc1', ['booking_declined', 'booking_cancelled']);
 
     expect(manageMock.submitTemplate).toHaveBeenCalledTimes(2);
-    expect(statuses.find((s) => s.name === 'booking_declined')?.error).toMatch(/hasn't allowed Salonify/);
+    expect(statuses.find((s) => s.name === 'booking_declined')?.error).toMatch(/hasn't allowed Parlomate/);
     expect(statuses.find((s) => s.name === 'booking_cancelled')?.error).toBeNull();
   });
 

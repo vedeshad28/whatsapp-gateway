@@ -1,7 +1,7 @@
 // ============================================================
 // /api/v1/accounts/{id}/template-catalog
 //
-//   GET  — status of every template in Salonify's curated list (booking messages, salon alerts, the
+//   GET  — status of every template in Parlomate's curated list (booking messages, salon alerts, the
 //          invoice document, the verification code) on this account, refreshed from Meta first.
 //   POST — submit the templates named in the body to Meta. Body: { "names": ["invoice_ready_v3", ...],
 //          "app_base_url": "https://app.example.com" (optional, enables the booking button links) }.
@@ -9,7 +9,7 @@
 //
 // Both return { data: { templates: [{ name, group, status, error }] } }.
 //
-// Templates Salonify sends from its own shared number (group `platform`, e.g. the daily summary) are
+// Templates Parlomate sends from its own shared number (group `platform`, e.g. the daily summary) are
 // hidden and cannot be submitted unless the caller opts in: `?include_platform=true` on GET,
 // `"include_platform": true` in the POST body. A salon's own number never needs them.
 //

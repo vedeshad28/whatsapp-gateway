@@ -6,7 +6,7 @@
 // own copy. The salon app shows this list on Settings > WhatsApp and lets the owner choose which
 // templates to submit. Booking-only callers keep using booking-templates.ts, which this builds on.
 //
-// One more group, `platform`, holds templates Salonify itself sends to salon owners from its shared
+// One more group, `platform`, holds templates Parlomate itself sends to salon owners from its shared
 // number (the nightly daily summary). A salon's own number never needs those, so they are left out of
 // the list unless the caller asks for them with `includePlatform`.
 //
@@ -60,7 +60,7 @@ interface CatalogEntry {
 export interface CatalogOptions extends BookingTemplateOptions {
   /** Public https origin of this gateway, where the sample invoice PDF is served. Defaults to GATEWAY_PUBLIC_BASE_URL. */
   publicBaseUrl?: string | null;
-  /** Also list (and allow submitting) the `platform` group. Only for Salonify's own shared number. */
+  /** Also list (and allow submitting) the `platform` group. Only for Parlomate's own shared number. */
   includePlatform?: boolean;
 }
 
@@ -83,7 +83,7 @@ export function buildDailySummaryTemplate(): TemplatePayload {
       'Dear client, greetings from {{1}}!\n\n📊 Daily Summary – {{2}}\n\n💰 Total bills paid: ₹{{3}} from {{4}}\n • Cash: ₹{{5}}\n • Online: ₹{{6}}\n\n👥 New customers: {{7}}\n\nFor any assistance, please contact us:\nSupport: {{8}}\nWebsite: {{9}}\n\nHave a great day! Keep growing your business.',
     sample_values: {
       body: [
-        'Salonify',
+        'Parlomate',
         'Sat, 14 Nov 2026',
         '12,850',
         '18 bills',
@@ -97,7 +97,7 @@ export function buildDailySummaryTemplate(): TemplatePayload {
   };
 }
 
-/** Same wording as the template approved on Salonify's own account. */
+/** Same wording as the template approved on Parlomate's own account. */
 export function buildInvoiceTemplate(publicBaseUrl: string): TemplatePayload {
   return {
     name: INVOICE_TEMPLATE,
@@ -108,7 +108,7 @@ export function buildInvoiceTemplate(publicBaseUrl: string): TemplatePayload {
     body_text:
       'Hi {{1}}! 🎉\n\nThank you for your service with *{{2}}*, reachable at {{3}}.\n\nHere is your invoice {{4}} for ₹{{5}}.\n\nPowered by {{6}}. Have a great day!',
     sample_values: {
-      body: ['Jane Doe', 'Glamour Studio', '+91 98765 43210', 'INV-1001', '1200', 'Salonify'],
+      body: ['Jane Doe', 'Glamour Studio', '+91 98765 43210', 'INV-1001', '1200', 'Parlomate'],
     },
   };
 }
@@ -119,7 +119,7 @@ const PERMISSION_DENIED = /2388185|does not have permission to create message te
 function friendlyError(message: string | null): string | null {
   if (!message) return null;
   if (PERMISSION_DENIED.test(message)) {
-    return "WhatsApp hasn't allowed Salonify to create templates on this account yet. Try again later or create it in WhatsApp Manager.";
+    return "WhatsApp hasn't allowed Parlomate to create templates on this account yet. Try again later or create it in WhatsApp Manager.";
   }
   return message;
 }
