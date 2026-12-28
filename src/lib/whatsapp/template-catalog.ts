@@ -10,6 +10,9 @@
 // number (the nightly daily summary). A salon's own number never needs those, so they are left out of
 // the list unless the caller asks for them with `includePlatform`.
 //
+// The booking group comes in two wordings (see booking-templates.ts); a caller lists and submits one of
+// them, `salon` unless it asks for `neutral`.
+//
 // The variable ORDER of every template is a contract with the salon backend
 // (BookingMessageFormatter, WhatsAppInvoiceSendService, DailySummaryFormatter). Change one side,
 // change the other.
@@ -136,7 +139,7 @@ function buildCatalog(options: CatalogOptions): CatalogEntry[] {
     },
     ...buildBookingUtilityTemplates(options).map<CatalogEntry>((payload) => ({
       name: payload.name,
-      group: payload.name.startsWith('salon_') ? 'booking_salon' : 'booking_customer',
+      group: /^(salon|shop)_/.test(payload.name) ? 'booking_salon' : 'booking_customer',
       submit: (accountId) => submitTemplate(accountId, payload),
     })),
     {

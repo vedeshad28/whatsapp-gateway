@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOOKING_OTP_TEMPLATE,
-  BOOKING_TEMPLATE_NAMES,
+  bookingTemplateNames,
   buildBookingUtilityTemplates,
+  parseWording,
 } from './booking-templates';
 import { buildAuthenticationMetaPayload, buildMetaTemplatePayload } from './template-components';
 import { buildSendComponents } from './template-send-builder';
@@ -26,7 +27,7 @@ describe('booking utility templates', () => {
       'salon_booking_cancelled_by_customer',
       'salon_booking_rescheduled_by_customer',
     ]);
-    expect(BOOKING_TEMPLATE_NAMES).toEqual([BOOKING_OTP_TEMPLATE, ...templates.map((t) => t.name)]);
+    expect(bookingTemplateNames()).toEqual([BOOKING_OTP_TEMPLATE, ...templates.map((t) => t.name)]);
   });
 
   // Contract with salon-saas's BookingMessageFormatter, which pins the SAME numbers in
@@ -102,6 +103,64 @@ describe('booking utility templates', () => {
     expect(meta.category).toBe('UTILITY');
     const buttons = meta.components.find((c) => c.type === 'BUTTONS');
     expect(buttons?.buttons?.[0]).toMatchObject({ type: 'URL', url: 'https://app.example.com/book/{{1}}' });
+  });
+});
+
+describe('neutral wording, for shops that are not only a salon', () => {
+  const salon = buildBookingUtilityTemplates(WITH_URLS);
+  const neutral = buildBookingUtilityTemplates({ ...WITH_URLS, wording: 'neutral' });
+
+  it('has its own names, so Meta reviews it separately from the approved salon texts', () => {
+    expect(neutral.map((t) => t.name)).toEqual([
+      'booking_confirmed_v2',
+      'booking_request_received_v2',
+      'booking_declined_v2',
+      'booking_cancelled_v2',
+      'booking_reminder_v2',
+      'shop_new_booking',
+      'shop_booking_request',
+      'shop_booking_cancelled_by_customer',
+      'shop_booking_rescheduled_by_customer',
+    ]);
+    expect(bookingTemplateNames('neutral')).toEqual([BOOKING_OTP_TEMPLATE, ...neutral.map((t) => t.name)]);
+  });
+
+  it('keeps every variable in the same place as the salon text, because the salon app fills both alike', () => {
+    expect(neutral.map((t) => extractVariableIndices(t.body_text))).toEqual(
+      salon.map((t) => extractVariableIndices(t.body_text)),
+    );
+    // Same text apart from the icon and the three places that said "salon".
+    const plain = (body: string) =>
+      body.replace(/✂️|✨/g, '*').replace(/the salon|our team|the branch/g, 'X');
+    expect(neutral.map((t) => plain(t.body_text))).toEqual(salon.map((t) => plain(t.body_text)));
+    expect(neutral.map((t) => t.buttons)).toEqual(salon.map((t) => t.buttons));
+  });
+
+  it('never mentions a salon, a stylist or scissors', () => {
+    for (const t of neutral) expect(t.body_text).not.toMatch(/salon|stylist|✂/i);
+    expect(neutral[0]?.body_text).toContain('pay at the branch');
+    expect(neutral[3]?.body_text).toContain('cancelled by our team');
+    expect(neutral[5]?.body_text).toContain('collect at the branch');
+  });
+
+  it('leaves the approved salon texts as they were', () => {
+    expect(salon[0]?.body_text).toBe(
+      'Hi {{1}}, your booking is confirmed ✅\n\n*{{2}}* – {{3}} branch\n📅 {{4}}, {{5}}\n✂️ {{6}} with {{7}}\n💰 ₹{{8}} · pay at the salon\n📍 {{9}}\n📞 {{10}}\n\nBooking ref: {{11}}. See you soon!',
+    );
+    expect(salon[3]?.body_text).toContain('cancelled by the salon');
+    expect(salon[5]?.body_text).toContain('collect at the salon');
+  });
+
+  it.each(neutral.map((t) => [t.name, t] as const))('%s would be accepted by Meta\'s format rules', (_name, t) => {
+    expect(() => validateTemplatePayload(t)).not.toThrow();
+    expect(t.sample_values?.body).toHaveLength(extractVariableIndices(t.body_text).length);
+    expect(t.body_text.length).toBeLessThanOrEqual(1024);
+    expect(t.body_text.trim().replace(/[\s.!?,:;)\]]+$/, '')).not.toMatch(/\{\{\d+\}\}$/);
+  });
+
+  it('treats an unknown or missing wording as salon, as older callers expect', () => {
+    expect([undefined, null, 'x', 'salon'].map(parseWording)).toEqual(['salon', 'salon', 'salon', 'salon']);
+    expect(parseWording('neutral')).toBe('neutral');
   });
 });
 

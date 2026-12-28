@@ -13,11 +13,15 @@
 // hidden and cannot be submitted unless the caller opts in: `?include_platform=true` on GET,
 // `"include_platform": true` in the POST body. A salon's own number never needs them.
 //
+// `?wording=neutral` / `"wording": "neutral"` swaps the booking messages for the version for shops that
+// aren't only a salon.
+//
 // Auth: API key with the `accounts:manage` scope — this is account setup, like booking-templates.
 // ============================================================
 
 import { requireApiKey, requireAccountAccess } from '@/lib/auth/api-context';
 import { fail, ok, toApiErrorResponse } from '@/lib/api/v1/respond';
+import { parseWording } from '@/lib/whatsapp/booking-templates';
 import { getCatalogStatuses, submitCatalogTemplates } from '@/lib/whatsapp/template-catalog';
 import { isDryRun, syncTemplates, TemplateManageError } from '@/lib/whatsapp/template-manage';
 
@@ -27,10 +31,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { id: accountId } = await params;
     await requireAccountAccess(ctx, accountId);
 
-    const includePlatform = new URL(request.url).searchParams.get('include_platform') === 'true';
+    const query = new URL(request.url).searchParams;
+    const includePlatform = query.get('include_platform') === 'true';
+    const wording = parseWording(query.get('wording'));
 
     if (!isDryRun()) await syncTemplates(accountId);
-    return ok({ templates: await getCatalogStatuses(accountId, { includePlatform }) });
+    return ok({ templates: await getCatalogStatuses(accountId, { includePlatform, wording }) });
   } catch (e) {
     if (e instanceof TemplateManageError) return fail(e.code, e.message, e.status);
     return toApiErrorResponse(e);
@@ -44,14 +50,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     await requireAccountAccess(ctx, accountId);
 
     const body = (await request.json().catch(() => null)) as
-      | { names?: unknown; app_base_url?: unknown; include_platform?: unknown }
+      | { names?: unknown; app_base_url?: unknown; include_platform?: unknown; wording?: unknown }
       | null;
     const names = Array.isArray(body?.names) ? body.names.filter((n): n is string => typeof n === 'string') : [];
     if (names.length === 0) return fail('bad_request', "'names' must list at least one template", 400);
     const appBaseUrl = typeof body?.app_base_url === 'string' ? body.app_base_url : null;
     const includePlatform = body?.include_platform === true;
 
-    return ok({ templates: await submitCatalogTemplates(accountId, names, { appBaseUrl, includePlatform }) });
+    const wording = parseWording(body?.wording);
+
+    return ok({
+      templates: await submitCatalogTemplates(accountId, names, { appBaseUrl, includePlatform, wording }),
+    });
   } catch (e) {
     if (e instanceof TemplateManageError) return fail(e.code, e.message, e.status);
     return toApiErrorResponse(e);

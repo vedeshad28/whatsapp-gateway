@@ -95,6 +95,27 @@ describe('catalog', () => {
   });
 });
 
+describe('neutral wording', () => {
+  it('lists the neutral booking messages in place of the salon ones', async () => {
+    const statuses = await getCatalogStatuses('acc1', { wording: 'neutral' });
+    const byName = new Map(statuses.map((s) => [s.name, s.group]));
+
+    expect(byName.get('booking_confirmed_v2')).toBe('booking_customer');
+    expect(byName.get('shop_new_booking')).toBe('booking_salon');
+    expect(byName.get(INVOICE_TEMPLATE)).toBe('invoice');
+    expect(byName.has('booking_confirmed')).toBe(false);
+    expect(byName.has('salon_new_booking')).toBe(false);
+  });
+
+  it('submits a neutral template only when the caller asks for that wording', async () => {
+    await expect(submitCatalogTemplates('acc1', ['shop_new_booking'])).rejects.toThrow('Unknown template(s)');
+    expect(manageMock.submitTemplate).not.toHaveBeenCalled();
+
+    await submitCatalogTemplates('acc1', ['shop_new_booking'], { wording: 'neutral' });
+    expect(manageMock.submitTemplate).toHaveBeenCalledWith('acc1', expect.objectContaining({ name: 'shop_new_booking' }));
+  });
+});
+
 describe('platform templates', () => {
   it('builds the daily summary with nine body variables and a sample for each', () => {
     const t = buildDailySummaryTemplate();

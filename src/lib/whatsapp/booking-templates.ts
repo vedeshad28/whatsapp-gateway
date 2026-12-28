@@ -10,6 +10,10 @@
 //
 // The variable ORDER of every template is a contract with the salon backend
 // (BookingMessageFormatter in salon-saas). Change one side, change the other.
+//
+// Every booking message exists in two wordings with the same variables: `salon` (the original texts,
+// "pay at the salon", ✂️) and `neutral` for shops that are not only a salon. They have different
+// names because Meta reviews a changed text as a new template. The salon app says which one it wants.
 // ============================================================
 
 import { prisma } from '@/lib/db';
@@ -26,7 +30,17 @@ export const BOOKING_TEMPLATE_LANGUAGE = 'en';
 export const BOOKING_OTP_TEMPLATE = 'booking_otp';
 export const OTP_EXPIRY_MINUTES = 5;
 
+/** `salon` for a shop that is only a salon; `neutral` for every other shop. */
+export type BookingWording = 'salon' | 'neutral';
+
+/** Anything but an explicit "neutral" means the original salon wording, as older callers expect. */
+export function parseWording(raw: unknown): BookingWording {
+  return raw === 'neutral' ? 'neutral' : 'salon';
+}
+
 export interface BookingTemplateOptions {
+  /** Which wording to build, list and submit. Defaults to `salon`. */
+  wording?: BookingWording;
   /**
    * Public https origin of the salon app (e.g. https://app.example.com). When present, the customer
    * templates get a "Manage booking" button and the salon alerts an "Open requests" button. Meta
@@ -75,41 +89,50 @@ export function buildBookingUtilityTemplates(options: BookingTemplateOptions = {
     ? [{ type: 'URL', text: 'Open requests', url: `${origin}/appointments` }]
     : undefined;
 
+  const neutral = options.wording === 'neutral';
+  const icon = neutral ? '✨' : '✂️';
+  const place = neutral ? 'branch' : 'salon';
+  // Sample values Meta's reviewers see.
+  const shop = neutral ? 'Ink and Glow' : 'Glamour Studio';
+  const services = neutral ? 'Small Tattoo' : 'Haircut, Beard trim';
+  const staff = neutral ? 'Asha' : 'Rahul';
+  const total = neutral ? '2000' : '450';
+
   return [
     // ── to the customer ──────────────────────────────────────────────────────────────────
     // 1 first name, 2 salon, 3 branch, 4 date, 5 time, 6 services, 7 stylist, 8 total,
     // 9 address, 10 branch phone, 11 booking reference
     utility(
-      'booking_confirmed',
-      'Hi {{1}}, your booking is confirmed ✅\n\n*{{2}}* – {{3}} branch\n📅 {{4}}, {{5}}\n✂️ {{6}} with {{7}}\n💰 ₹{{8}} · pay at the salon\n📍 {{9}}\n📞 {{10}}\n\nBooking ref: {{11}}. See you soon!',
-      ['Anita', 'Glamour Studio', 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'Rahul', '450', '12 Main Road, Guindy, Chennai', '+91 98765 43210', 'SAL-8F42K'],
+      neutral ? 'booking_confirmed_v2' : 'booking_confirmed',
+      `Hi {{1}}, your booking is confirmed ✅\n\n*{{2}}* – {{3}} branch\n📅 {{4}}, {{5}}\n${icon} {{6}} with {{7}}\n💰 ₹{{8}} · pay at the ${place}\n📍 {{9}}\n📞 {{10}}\n\nBooking ref: {{11}}. See you soon!`,
+      ['Anita', shop, 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', services, staff, total, '12 Main Road, Guindy, Chennai', '+91 98765 43210', 'SAL-8F42K'],
       manageButton,
     ),
     // 1 first name, 2 salon, 3 branch, 4 date, 5 time, 6 services, 7 booking reference
     utility(
-      'booking_request_received',
-      "Hi {{1}}, we've received your booking request ⏳\n\n*{{2}}* – {{3}} branch\n📅 {{4}}, {{5}}\n✂️ {{6}}\n\n{{2}} will confirm shortly and we'll message you here. Booking ref: {{7}}. Thank you!",
-      ['Anita', 'Glamour Studio', 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'SAL-8F42K'],
+      neutral ? 'booking_request_received_v2' : 'booking_request_received',
+      `Hi {{1}}, we've received your booking request ⏳\n\n*{{2}}* – {{3}} branch\n📅 {{4}}, {{5}}\n${icon} {{6}}\n\n{{2}} will confirm shortly and we'll message you here. Booking ref: {{7}}. Thank you!`,
+      ['Anita', shop, 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', services, 'SAL-8F42K'],
       manageButton,
     ),
     // 1 first name, 2 salon, 3 branch, 4 date, 5 time, 6 services, 7 branch phone, 8 booking reference
     utility(
-      'booking_declined',
-      "Hi {{1}}, sorry – {{2}} couldn't confirm your booking request ❌\n\n{{3}} branch\n📅 {{4}}, {{5}}\n✂️ {{6}}\n\nNothing has been charged. Please choose another time or call us on {{7}}. Your booking reference was {{8}}. We hope to see you again soon.",
-      ['Anita', 'Glamour Studio', 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', '+91 98765 43210', 'SAL-8F42K'],
+      neutral ? 'booking_declined_v2' : 'booking_declined',
+      `Hi {{1}}, sorry – {{2}} couldn't confirm your booking request ❌\n\n{{3}} branch\n📅 {{4}}, {{5}}\n${icon} {{6}}\n\nNothing has been charged. Please choose another time or call us on {{7}}. Your booking reference was {{8}}. We hope to see you again soon.`,
+      ['Anita', shop, 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', services, '+91 98765 43210', 'SAL-8F42K'],
     ),
     // same variables as booking_declined
     utility(
-      'booking_cancelled',
-      'Hi {{1}}, your booking at {{2}} has been cancelled by the salon ❌\n\n{{3}} branch\n📅 {{4}}, {{5}}\n✂️ {{6}}\n\nWe are sorry for the inconvenience. Please call us on {{7}} to rebook. Your booking reference was {{8}}. Thank you for understanding.',
-      ['Anita', 'Glamour Studio', 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', '+91 98765 43210', 'SAL-8F42K'],
+      neutral ? 'booking_cancelled_v2' : 'booking_cancelled',
+      `Hi {{1}}, your booking at {{2}} has been cancelled by ${neutral ? 'our team' : 'the salon'} ❌\n\n{{3}} branch\n📅 {{4}}, {{5}}\n${icon} {{6}}\n\nWe are sorry for the inconvenience. Please call us on {{7}} to rebook. Your booking reference was {{8}}. Thank you for understanding.`,
+      ['Anita', shop, 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', services, '+91 98765 43210', 'SAL-8F42K'],
     ),
     // 1 first name, 2 salon, 3 branch, 4 date, 5 time, 6 services, 7 stylist, 8 address,
     // 9 branch phone, 10 booking reference
     utility(
-      'booking_reminder',
-      'Hi {{1}}, this is a friendly reminder of your upcoming booking with us ⏰\n\n*{{2}}* – {{3}} branch\n📅 Date and time: {{4}}, {{5}}\n✂️ Services: {{6}} with {{7}}\n📍 Address: {{8}}\n📞 Call us on {{9}} if you need to change anything\n\nYour booking reference is {{10}}. We look forward to seeing you soon!',
-      ['Anita', 'Glamour Studio', 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'Rahul', '12 Main Road, Guindy, Chennai', '+91 98765 43210', 'SAL-8F42K'],
+      neutral ? 'booking_reminder_v2' : 'booking_reminder',
+      `Hi {{1}}, this is a friendly reminder of your upcoming booking with us ⏰\n\n*{{2}}* – {{3}} branch\n📅 Date and time: {{4}}, {{5}}\n${icon} Services: {{6}} with {{7}}\n📍 Address: {{8}}\n📞 Call us on {{9}} if you need to change anything\n\nYour booking reference is {{10}}. We look forward to seeing you soon!`,
+      ['Anita', shop, 'Guindy', 'Sat, 19 Oct 2030', '3:00 PM', services, staff, '12 Main Road, Guindy, Chennai', '+91 98765 43210', 'SAL-8F42K'],
       manageButton,
     ),
 
@@ -117,37 +140,37 @@ export function buildBookingUtilityTemplates(options: BookingTemplateOptions = {
     // 1 customer name, 2 customer phone, 3 date, 4 time, 5 services, 6 stylist, 7 total,
     // 8 branch, 9 booking reference
     utility(
-      'salon_new_booking',
-      'New online booking received ✅\n\nCustomer: {{1}} (phone {{2}})\n📅 Date and time: {{3}}, {{4}}\n✂️ Services: {{5}} with {{6}}\n💰 Total to collect at the salon: ₹{{7}}\n\nBranch: {{8}}. Booking reference: {{9}}. This booking was made through your online booking page and is already confirmed.',
-      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'Rahul', '450', 'Guindy', 'SAL-8F42K'],
+      neutral ? 'shop_new_booking' : 'salon_new_booking',
+      `New online booking received ✅\n\nCustomer: {{1}} (phone {{2}})\n📅 Date and time: {{3}}, {{4}}\n${icon} Services: {{5}} with {{6}}\n💰 Total to collect at the ${place}: ₹{{7}}\n\nBranch: {{8}}. Booking reference: {{9}}. This booking was made through your online booking page and is already confirmed.`,
+      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', services, staff, total, 'Guindy', 'SAL-8F42K'],
     ),
     // 1..9 as salon_new_booking, 10 time left to decide (e.g. "30 minutes")
     utility(
-      'salon_booking_request',
-      'New booking request ⏳ needs your approval\n\nCustomer: {{1}} ({{2}})\n📅 {{3}}, {{4}}\n✂️ {{5}} with {{6}}\n💰 ₹{{7}}\n\nBranch: {{8}}. Booking ref: {{9}}. Accept or decline it within {{10}}, or it will expire.',
-      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'Rahul', '450', 'Guindy', 'SAL-8F42K', '30 minutes'],
+      neutral ? 'shop_booking_request' : 'salon_booking_request',
+      `New booking request ⏳ needs your approval\n\nCustomer: {{1}} ({{2}})\n📅 {{3}}, {{4}}\n${icon} {{5}} with {{6}}\n💰 ₹{{7}}\n\nBranch: {{8}}. Booking ref: {{9}}. Accept or decline it within {{10}}, or it will expire.`,
+      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', services, staff, total, 'Guindy', 'SAL-8F42K', '30 minutes'],
       openRequestsButton,
     ),
     // 1 customer name, 2 customer phone, 3 date, 4 time, 5 services, 6 branch, 7 booking reference
     utility(
-      'salon_booking_cancelled_by_customer',
-      'Booking cancelled by the customer ❌\n\nCustomer: {{1}} ({{2}})\n📅 {{3}}, {{4}}\n✂️ {{5}}\n\nBranch: {{6}}. Booking ref: {{7}}. The slot is open again.',
-      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', 'Haircut, Beard trim', 'Guindy', 'SAL-8F42K'],
+      neutral ? 'shop_booking_cancelled_by_customer' : 'salon_booking_cancelled_by_customer',
+      `Booking cancelled by the customer ❌\n\nCustomer: {{1}} ({{2}})\n📅 {{3}}, {{4}}\n${icon} {{5}}\n\nBranch: {{6}}. Booking ref: {{7}}. The slot is open again.`,
+      ['Anita', '+91 98765 43210', 'Sat, 19 Oct 2030', '3:00 PM', services, 'Guindy', 'SAL-8F42K'],
     ),
     // 1 customer name, 2 customer phone, 3 NEW date, 4 NEW time, 5 services, 6 stylist, 7 branch,
     // 8 booking reference
     utility(
-      'salon_booking_rescheduled_by_customer',
-      'Booking moved by the customer 🔁\n\nCustomer: {{1}} (phone {{2}})\n📅 New date and time: {{3}}, {{4}}\n✂️ Services: {{5}} with {{6}}\n\nBranch: {{7}}. Booking reference: {{8}}. The customer changed this booking on your online booking page, and the old slot is open again.',
-      ['Anita', '+91 98765 43210', 'Sun, 20 Oct 2030', '4:00 PM', 'Haircut, Beard trim', 'Rahul', 'Guindy', 'SAL-8F42K'],
+      neutral ? 'shop_booking_rescheduled_by_customer' : 'salon_booking_rescheduled_by_customer',
+      `Booking moved by the customer 🔁\n\nCustomer: {{1}} (phone {{2}})\n📅 New date and time: {{3}}, {{4}}\n${icon} Services: {{5}} with {{6}}\n\nBranch: {{7}}. Booking reference: {{8}}. The customer changed this booking on your online booking page, and the old slot is open again.`,
+      ['Anita', '+91 98765 43210', 'Sun, 20 Oct 2030', '4:00 PM', services, staff, 'Guindy', 'SAL-8F42K'],
     ),
   ];
 }
 
-export const BOOKING_TEMPLATE_NAMES: string[] = [
-  BOOKING_OTP_TEMPLATE,
-  ...buildBookingUtilityTemplates().map((t) => t.name),
-];
+/** Everything an account needs to message people in that wording; the code template is shared by both. */
+export function bookingTemplateNames(wording: BookingWording = 'salon'): string[] {
+  return [BOOKING_OTP_TEMPLATE, ...buildBookingUtilityTemplates({ wording }).map((t) => t.name)];
+}
 
 export interface BookingTemplateStatus {
   name: string;
@@ -156,13 +179,17 @@ export interface BookingTemplateStatus {
   error: string | null;
 }
 
-export async function getBookingTemplateStatuses(accountId: string): Promise<BookingTemplateStatus[]> {
+export async function getBookingTemplateStatuses(
+  accountId: string,
+  wording: BookingWording = 'salon',
+): Promise<BookingTemplateStatus[]> {
+  const names = bookingTemplateNames(wording);
   const rows = await prisma.messageTemplate.findMany({
-    where: { accountId, language: BOOKING_TEMPLATE_LANGUAGE, name: { in: BOOKING_TEMPLATE_NAMES } },
+    where: { accountId, language: BOOKING_TEMPLATE_LANGUAGE, name: { in: names } },
     select: { name: true, status: true, submissionError: true, rejectionReason: true },
   });
   const byName = new Map(rows.map((r) => [r.name, r]));
-  return BOOKING_TEMPLATE_NAMES.map((name) => {
+  return names.map((name) => {
     const row = byName.get(name);
     if (!row) return { name, status: 'MISSING', error: null };
     return {
@@ -186,7 +213,7 @@ export async function provisionBookingTemplates(
   // A dry run never talks to Meta, so there is nothing to pull.
   if (!isDryRun()) await syncTemplates(accountId);
 
-  const before = new Map((await getBookingTemplateStatuses(accountId)).map((s) => [s.name, s]));
+  const before = new Map((await getBookingTemplateStatuses(accountId, options.wording)).map((s) => [s.name, s]));
   const needsSubmit = (name: string) => {
     const s = before.get(name);
     return !s || s.status === 'MISSING' || s.status === 'DRAFT';
@@ -213,7 +240,7 @@ export async function provisionBookingTemplates(
     await attempt(payload.name, () => submitTemplate(accountId, payload));
   }
 
-  return (await getBookingTemplateStatuses(accountId)).map((s) => ({
+  return (await getBookingTemplateStatuses(accountId, options.wording)).map((s) => ({
     ...s,
     error: failures.get(s.name) ?? s.error,
   }));
