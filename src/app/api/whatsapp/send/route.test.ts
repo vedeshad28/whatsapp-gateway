@@ -59,8 +59,10 @@ vi.mock('@/lib/db', () => ({
       findFirst: vi.fn(async () => null),
     },
     walletTransaction: { create: vi.fn(async () => ({})) },
+    account: {
+      findUnique: vi.fn(async () => ({ chargesCredits: true, wallet: { balance: 10 } })),
+    },
     accountWallet: {
-      findUnique: vi.fn(async () => ({ accountId: 'acct-1', balance: 10 })),
       update: vi.fn(async () => ({})),
     },
     message: {

@@ -9,12 +9,17 @@
 // opaque `external_ref` (e.g. its tenant UUID) to find the account
 // again later without the gateway knowing what a "tenant" is.
 //
+// A new account whose `external_ref` is a UUID is a salon's own number
+// and sends without credits; every other new account is charged. An
+// existing account keeps its setting (PATCH /api/v1/accounts/{id}).
+//
 // Auth: API key with the `accounts:manage` scope.
 // ============================================================
 
 import { prisma } from '@/lib/db';
 import { requireApiKey } from '@/lib/auth/api-context';
 import { ok, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
+import { chargesCreditsByDefault } from '@/lib/whatsapp/credits';
 
 export async function POST(request: Request) {
   try {
@@ -39,18 +44,28 @@ export async function POST(request: Request) {
       });
       if (existing) {
         return ok(
-          { account_id: existing.id, external_ref: existing.externalRef, label: existing.label },
+          {
+            account_id: existing.id,
+            external_ref: existing.externalRef,
+            label: existing.label,
+            charges_credits: existing.chargesCredits,
+          },
           200
         );
       }
     }
 
     const created = await prisma.account.create({
-      data: { clientId: ctx.clientId, externalRef, label },
+      data: { clientId: ctx.clientId, externalRef, label, chargesCredits: chargesCreditsByDefault(externalRef) },
     });
 
     return ok(
-      { account_id: created.id, external_ref: created.externalRef, label: created.label },
+      {
+        account_id: created.id,
+        external_ref: created.externalRef,
+        label: created.label,
+        charges_credits: created.chargesCredits,
+      },
       201
     );
   } catch (err) {
@@ -75,6 +90,7 @@ export async function GET(request: Request) {
         account_id: a.id,
         external_ref: a.externalRef,
         label: a.label,
+        charges_credits: a.chargesCredits,
         whatsapp_status: a.whatsappConfig?.status ?? 'not_connected',
         display_phone_number: a.whatsappConfig?.displayPhoneNumber ?? null,
       })),

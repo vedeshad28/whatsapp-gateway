@@ -7,6 +7,7 @@
 // and its name must end in _check or _test, because every table is emptied.
 
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -391,5 +392,130 @@ describe.skipIf(!url)('incoming messages, end to end on Postgres', () => {
     await resolve.resolveConversationByPhone(A, '+919000000001');
     await receive(hello('W2', '919000000001'));
     expect((await db.contact.findMany({ orderBy: { phone: 'desc' } })).map((c) => c.name)).toEqual(['Priya Anna Nagar', 'Pri ✨']);
+  });
+
+  // ---- credits ----
+  describe('credits', () => {
+    const TENANT = '3f2b8c1e-5d47-4a90-9b1e-0c6d2f7a8e11';
+    const setAccount = (data: { chargesCredits?: boolean; externalRef?: string }) => db.account.update({ where: { id: A }, data });
+    const setBalance = (balance: number) => db.accountWallet.update({ where: { accountId: A }, data: { balance } });
+
+    const apiKey = async (clientId: string, scopes = ['accounts:manage']) => {
+      const { generateApiKey } = await import('@/lib/api-keys/keys');
+      const key = generateApiKey();
+      await db.apiKey.create({ data: { clientId, name: 'test', keyPrefix: key.prefix, keyHash: key.hash, scopes } });
+      return key.plaintext;
+    };
+    const request = (method: string, key: string, body?: unknown) =>
+      new Request('http://gateway/api/v1/accounts', {
+        method,
+        headers: { authorization: `Bearer ${key}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const createAccount = async (key: string, externalRef?: string) => {
+      const { POST } = await import('@/app/api/v1/accounts/route');
+      const res = await POST(request('POST', key, { external_ref: externalRef }));
+      return { status: res.status, data: (await res.json()).data };
+    };
+    const patchAccount = async (key: string, body: unknown, id = A) => {
+      const { PATCH } = await import('@/app/api/v1/accounts/[id]/route');
+      return PATCH(request('PATCH', key, body), { params: Promise.resolve({ id }) });
+    };
+
+    it('sends from a salon’s own number with 0 credits, and leaves the wallet alone', async () => {
+      await setAccount({ chargesCredits: false });
+      await setBalance(0);
+      await sendText('+919845123456');
+      expect(metaSends).toHaveLength(1);
+      expect((await db.accountWallet.findUniqueOrThrow({ where: { accountId: A } })).balance).toBe(0);
+      expect(await db.walletTransaction.count()).toBe(0);
+    });
+
+    it('sends from a salon’s own number that never had a wallet', async () => {
+      await setAccount({ chargesCredits: false });
+      await db.accountWallet.delete({ where: { accountId: A } });
+      await sendText('+919845123456');
+      expect(await db.message.findFirstOrThrow()).toMatchObject({ messageId: 'SENT1', status: 'sent' });
+      expect(await db.accountWallet.count()).toBe(0);
+      expect(await db.walletTransaction.count()).toBe(0);
+    });
+
+    it('takes one credit per message from the shared number, and stops it at 0', async () => {
+      await setAccount({ externalRef: 'salonify-fallback' });
+      await setBalance(2);
+      await sendText('+919845123456');
+      await sendText('+919845123457');
+      await expect(sendText('+919845123458')).rejects.toMatchObject({ code: 'insufficient_credits', status: 402 });
+      expect(metaSends).toHaveLength(2);
+      expect((await db.accountWallet.findUniqueOrThrow({ where: { accountId: A } })).balance).toBe(0);
+      const debits = await db.walletTransaction.findMany({ orderBy: { balance: 'desc' } });
+      expect(debits.map((d) => [d.type, d.amount, d.balance])).toEqual([['DEBIT', 1, 1], ['DEBIT', 1, 0]]);
+    });
+
+    it('stops a charged account that has no wallet', async () => {
+      await db.accountWallet.delete({ where: { accountId: A } });
+      await expect(sendText('+919845123456')).rejects.toMatchObject({ code: 'insufficient_credits' });
+      expect(metaSends).toHaveLength(0);
+    });
+
+    it('makes only tenant accounts free, the same way for new and for existing ones', async () => {
+      const key = await apiKey('c');
+      const free = [TENANT, TENANT.toUpperCase().replace('3F', '4F')];
+      const charged = ['salonify-fallback', 'workspace', `${TENANT}-shared`, `shared-${TENANT}`, TENANT.replaceAll('-', ''), `${TENANT}\n`, undefined];
+      const freeRefs = async () =>
+        (await db.account.findMany({ where: { chargesCredits: false } })).map((a) => a.externalRef).sort();
+
+      for (const ref of [...free, ...charged]) {
+        const { status, data } = await createAccount(key, ref);
+        expect([ref, status, data.charges_credits]).toEqual([ref, 201, !free.includes(ref!)]);
+      }
+      expect(await freeRefs()).toEqual([...free].sort());
+
+      // The migration's own rule, on the same accounts as they were before it.
+      await db.account.updateMany({ data: { chargesCredits: true } });
+      const migration = readFileSync('prisma/migrations/20261229200000_account_charges_credits/migration.sql', 'utf8');
+      await db.$executeRawUnsafe(migration.slice(migration.indexOf('UPDATE "accounts"')));
+      expect(await freeRefs()).toEqual([...free].sort());
+    });
+
+    it('does not change an existing account when it is asked for again', async () => {
+      const key = await apiKey('c');
+      await setAccount({ externalRef: TENANT });
+      expect(await createAccount(key, TENANT)).toEqual({
+        status: 200,
+        data: { account_id: A, external_ref: TENANT, label: null, charges_credits: true },
+      });
+      expect((await db.account.findUniqueOrThrow({ where: { id: A } })).chargesCredits).toBe(true);
+    });
+
+    it('lets the owning app change the setting, and shows it', async () => {
+      const key = await apiKey('c');
+      const res = await patchAccount(key, { charges_credits: false });
+      expect(res.status).toBe(200);
+      expect((await res.json()).data).toMatchObject({ account_id: A, charges_credits: false });
+
+      const { GET } = await import('@/app/api/v1/accounts/route');
+      const list = await (await GET(request('GET', key))).json();
+      expect(list.data.accounts).toMatchObject([{ account_id: A, charges_credits: false, whatsapp_status: 'connected' }]);
+    });
+
+    it('refuses the setting to everyone else, a salon’s own dashboard included', async () => {
+      // What POST /accounts/{id}/invite creates: the salon's dashboard has a client of its own.
+      await db.client.create({ data: { id: 'salon', name: 'salon' } });
+      await db.workspace.create({ data: { clientId: 'salon', name: 'salon', linkedAccountId: A } });
+
+      expect((await patchAccount(await apiKey('salon'), { charges_credits: false })).status).toBe(404);
+      expect((await patchAccount(await apiKey('c', ['messages:send', 'wallet:manage']), { charges_credits: false })).status).toBe(403);
+      expect((await patchAccount('wagw_live_unknown', { charges_credits: false })).status).toBe(401);
+      expect((await db.account.findUniqueOrThrow({ where: { id: A } })).chargesCredits).toBe(true);
+    });
+
+    it('accepts only true or false', async () => {
+      const key = await apiKey('c');
+      for (const body of [{}, { charges_credits: 'false' }, { charges_credits: 0 }, { charges_credits: null }, null]) {
+        expect((await patchAccount(key, body)).status).toBe(400);
+      }
+      expect((await db.account.findUniqueOrThrow({ where: { id: A } })).chargesCredits).toBe(true);
+    });
   });
 });

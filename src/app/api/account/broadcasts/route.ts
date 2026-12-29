@@ -5,8 +5,9 @@
 //
 // POST resolves the audience, pre-flight-checks wallet credits cover
 // every recipient (the shared sendMessageToConversation only checks
-// balance > 0, not enough for N sends — that check stays untouched;
-// this is an additional guard at the broadcast layer), creates the
+// for one message, not enough for N sends; this is an additional guard
+// at the broadcast layer, and accounts that send without credits pass
+// both), creates the
 // Broadcast + one BroadcastRecipient per contact, then kicks off
 // dispatchBroadcast() without awaiting it so the response returns
 // immediately.
@@ -25,6 +26,7 @@ import { canSendMessages } from '@/lib/auth/roles';
 import { resolveWorkspaceAccountId } from '@/lib/auth/workspace-account';
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { dispatchBroadcast } from '@/lib/whatsapp/broadcast-send';
+import { canAfford, getAccountCredits } from '@/lib/whatsapp/credits';
 
 export async function GET(request: Request) {
   try {
@@ -128,11 +130,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No contacts match this audience' }, { status: 400 });
     }
 
-    const wallet = await prisma.accountWallet.findUnique({ where: { accountId } });
-    if (!wallet || wallet.balance < contacts.length) {
+    const credits = await getAccountCredits(accountId);
+    if (!canAfford(credits, contacts.length)) {
       return NextResponse.json(
         {
-          error: `Insufficient WhatsApp credits for ${contacts.length} recipients (balance: ${wallet?.balance ?? 0}).`,
+          error: `Insufficient WhatsApp credits for ${contacts.length} recipients (balance: ${credits.balance}).`,
         },
         { status: 402 }
       );

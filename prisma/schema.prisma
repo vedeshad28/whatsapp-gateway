@@ -59,6 +59,9 @@ model Account {
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   externalRef String?  @map("external_ref")
   label       String?
+  /// False for a salon's own number: sending needs no credits and no wallet.
+  /// See src/lib/whatsapp/credits.ts.
+  chargesCredits Boolean @default(true) @map("charges_credits")
   createdAt   DateTime @default(now()) @map("created_at")
 
   whatsappConfig     WhatsappConfig?

@@ -15,6 +15,7 @@
 
 import { prisma } from '@/lib/db';
 import { contactLabel } from '@/lib/contacts/label';
+import { canAfford, getAccountCredits } from '@/lib/whatsapp/credits';
 import { metaCodeOf } from '@/lib/whatsapp/meta-error';
 import {
   sendTextMessage,
@@ -244,9 +245,9 @@ export async function sendMessageToConversation(
     interactivePayload,
   });
 
-  // Credit check — reject early if wallet has no balance
-  const wallet = await prisma.accountWallet.findUnique({ where: { accountId } });
-  if (!wallet || wallet.balance <= 0) {
+  // Credit check — reject early, unless this account sends without credits
+  const credits = await getAccountCredits(accountId);
+  if (!canAfford(credits, 1)) {
     throw new SendMessageError(
       'insufficient_credits',
       'Insufficient WhatsApp credits. Please recharge your account.',
@@ -498,19 +499,21 @@ export async function sendMessageToConversation(
   });
 
   // Deduct 1 credit after successful send
-  const updatedWallet = await prisma.accountWallet.update({
-    where: { accountId },
-    data: { balance: { decrement: 1 } },
-  });
-  await prisma.walletTransaction.create({
-    data: {
-      accountId,
-      type: 'DEBIT',
-      amount: 1,
-      balance: updatedWallet.balance,
-      description: `Message to ${contact.phone ?? contactLabel(contact)}`,
-    },
-  });
+  if (credits.charges) {
+    const updatedWallet = await prisma.accountWallet.update({
+      where: { accountId },
+      data: { balance: { decrement: 1 } },
+    });
+    await prisma.walletTransaction.create({
+      data: {
+        accountId,
+        type: 'DEBIT',
+        amount: 1,
+        balance: updatedWallet.balance,
+        description: `Message to ${contact.phone ?? contactLabel(contact)}`,
+      },
+    });
+  }
 
   return { messageId: messageRecord.id, whatsappMessageId: waMessageId };
 }

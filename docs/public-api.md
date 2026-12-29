@@ -50,6 +50,7 @@ it. Grant the minimum.
 | `conversations:read` | List and read conversations              |
 | `broadcasts:send`    | Launch broadcast campaigns               |
 | `webhooks:manage`    | Register and manage outbound webhooks    |
+| `accounts:manage`    | Create accounts and change their settings |
 
 A key with **no scopes** still authenticates and can call
 `GET /api/v1/me` — useful for verifying a key works.
@@ -163,6 +164,46 @@ Response (201):
 Domain error codes beyond the table above: `whatsapp_not_configured`
 (400), `meta_error` (502 — the request reached Meta and it rejected the
 send), `template_malformed` (500).
+
+Sending also fails with `insufficient_credits` (402) when the account pays
+credits per message and has none left. An account with
+`charges_credits: false` is never stopped for credits, and nothing is taken
+from its wallet.
+
+### `POST /api/v1/accounts`
+
+Get or create the account for one WhatsApp number. Scope: `accounts:manage`.
+Body: `{ "external_ref": "<your own id>", "label": "Glow Salon" }`, both
+optional. The same `external_ref` always returns the same account.
+
+```json
+{
+  "data": {
+    "account_id": "…",
+    "external_ref": "3f2b8c1e-5d47-4a90-9b1e-0c6d2f7a8e11",
+    "label": "Glow Salon",
+    "charges_credits": false
+  }
+}
+```
+
+`charges_credits` says whether each message costs a credit. A **new** account
+starts with `false` when its `external_ref` is a UUID (a salon's own number,
+which the salon pays Meta for directly) and with `true` otherwise. An account
+that already exists is returned unchanged (200 instead of 201).
+
+### `GET /api/v1/accounts`
+
+List your accounts, optionally only `?external_ref=<id>`. Scope:
+`accounts:manage`. Each entry has the fields above plus `whatsapp_status` and
+`display_phone_number`.
+
+### `PATCH /api/v1/accounts/{id}`
+
+Turn credits on or off for one account. Scope: `accounts:manage`. Body:
+`{ "charges_credits": true }`; anything but `true` or `false` is a
+`bad_request`. Returns the same fields as `POST`. An account of another client
+is `not_found`.
 
 ### `GET /api/v1/contacts`
 

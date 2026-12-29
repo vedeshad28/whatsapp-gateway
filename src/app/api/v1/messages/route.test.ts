@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const prismaMock = vi.hoisted(() => ({
-  accountWallet: { findUnique: async () => ({ balance: 10 }) },
+  account: { findUnique: async () => ({ chargesCredits: true, wallet: { balance: 10 } }) },
   conversation: { findFirst: vi.fn() },
   whatsappConfig: { findUnique: vi.fn() },
   messageTemplate: { findFirst: vi.fn() },
