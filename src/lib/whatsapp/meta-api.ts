@@ -376,6 +376,14 @@ export interface SendTextMessageArgs {
  * Send a free-form WhatsApp text message.
  * Only works inside the 24-hour customer service window.
  */
+/** Meta's business-scoped user id, e.g. "IN.13491208655302741918" or "IN.ENT.1181...". */
+export const WHATSAPP_USER_ID = /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]+$/
+
+/** A phone number goes in `to`; a customer without a visible number is addressed by user id in `recipient`. */
+function recipientOf(to: string): { to: string } | { recipient: string } {
+  return WHATSAPP_USER_ID.test(to) ? { recipient: to } : { to }
+}
+
 export async function sendTextMessage(
   args: SendTextMessageArgs
 ): Promise<MetaSendResult> {
@@ -384,7 +392,7 @@ export async function sendTextMessage(
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...recipientOf(to),
     type: 'text',
     text: { body: text },
   }
@@ -451,7 +459,7 @@ export async function sendMediaMessage(
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...recipientOf(to),
     type: kind,
     [kind]: media,
   }
@@ -568,7 +576,7 @@ export async function sendTemplateMessage(
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...recipientOf(to),
     type: 'template',
     template: templatePayload,
   }
@@ -839,7 +847,7 @@ export async function sendReactionMessage(
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to,
+      ...recipientOf(to),
       type: 'reaction',
       reaction: { message_id: targetMessageId, emoji },
     }),
@@ -959,7 +967,7 @@ export async function sendInteractiveButtons(
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...recipientOf(to),
     type: 'interactive',
     interactive,
   }
@@ -1091,7 +1099,7 @@ export async function sendInteractiveList(
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
-    to,
+    ...recipientOf(to),
     type: 'interactive',
     interactive,
   }
@@ -1153,17 +1161,23 @@ export interface GetMediaUrlArgs {
  */
 export async function getMediaUrl(
   args: GetMediaUrlArgs
-): Promise<{ url: string; mimeType: string }> {
+): Promise<{ url: string; mimeType: string; fileSize: number | null }> {
   const { mediaId, accessToken } = args
   const response = await fetch(`${META_API_BASE}/${mediaId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(15_000),
   })
   if (!response.ok) {
     await throwMetaError(response, `Media fetch failed: ${response.status}`)
   }
   const data = await response.json()
   if (!data.url) throw new Error('Media URL not found in Meta response')
-  return { url: data.url, mimeType: data.mime_type || 'application/octet-stream' }
+  const fileSize = Number(data.file_size)
+  return {
+    url: data.url,
+    mimeType: data.mime_type || 'application/octet-stream',
+    fileSize: Number.isFinite(fileSize) && fileSize > 0 ? fileSize : null,
+  }
 }
 
 export interface DownloadMediaArgs {
@@ -1181,6 +1195,7 @@ export async function downloadMedia(
   const { downloadUrl, accessToken } = args
   const response = await fetch(downloadUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(120_000),
   })
   if (!response.ok) {
     throw new Error(`Media download failed: ${response.status}`)

@@ -74,6 +74,7 @@ export async function PATCH(
       events?: string[];
       isActive?: boolean;
       failureCount?: number;
+      failingSince?: null;
     } = {};
 
     if ('url' in body) {
@@ -103,7 +104,10 @@ export async function PATCH(
       updates.isActive = body.is_active;
       // Re-enabling a disabled endpoint clears its failure streak so it
       // isn't instantly re-disabled by a single stale failure.
-      if (body.is_active === true) updates.failureCount = 0;
+      if (body.is_active === true) {
+        updates.failureCount = 0;
+        updates.failingSince = null;
+      }
     }
 
     if (Object.keys(updates).length === 0) {

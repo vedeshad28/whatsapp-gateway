@@ -17,9 +17,13 @@
  * bot or notifies anyone.
  */
 
+import { NotReadyError } from '@/lib/background/claims';
+import { resolveContact, resolveConversation, type WhatsAppIdentity } from '@/lib/contacts/identity';
 import { prisma } from '@/lib/db';
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { enqueueMedia, mediaPath } from '@/lib/whatsapp/media-store';
+import { readMessageContent, type WhatsAppMessage } from '@/lib/whatsapp/message-content';
 import { normalizePhone } from '@/lib/whatsapp/phone-utils';
+import { applyEditOrRevoke, sentAt } from '@/lib/whatsapp/save-message';
 
 const COEXISTENCE_WEBHOOK_FIELDS = new Set(['smb_message_echoes', 'smb_app_state_sync', 'history']);
 
@@ -27,48 +31,32 @@ export function isCoexistenceWebhookField(field: string): boolean {
   return COEXISTENCE_WEBHOOK_FIELDS.has(field);
 }
 
-interface AppMessage {
-  id: string;
-  from?: string;
-  to?: string;
-  timestamp: string;
-  type: string;
-  text?: { body?: string };
-  image?: { caption?: string };
-  video?: { caption?: string };
-  document?: { caption?: string; filename?: string };
-  history_context?: { status?: string };
-}
-
 interface CoexistenceValue {
   metadata?: { phone_number_id?: string };
-  message_echoes?: AppMessage[];
+  /** On `history`: the files of recent messages, which the threads only mention. */
+  messages?: WhatsAppMessage[];
+  message_echoes?: WhatsAppMessage[];
   state_sync?: Array<{
     type?: string;
     action?: string;
-    contact?: { full_name?: string; first_name?: string; phone_number?: string };
+    contact?: {
+      full_name?: string;
+      first_name?: string;
+      phone_number?: string;
+      user_id?: string;
+      username?: string;
+    };
   }>;
   history?: Array<{
     metadata?: { phase?: number; chunk_order?: number; progress?: number };
-    threads?: Array<{ id: string; messages?: AppMessage[] }>;
+    threads?: Array<{
+      /** The customer's number; missing when they hide it. */
+      id?: string;
+      context?: { wa_id?: string; user_id?: string; username?: string };
+      messages?: WhatsAppMessage[];
+    }>;
     errors?: Array<{ code?: number; title?: string; message?: string }>;
   }>;
-}
-
-/** Plain-text rendering of a mirrored message; media is not downloaded, so it shows as a placeholder. */
-export function describeAppMessage(message: AppMessage): string {
-  switch (message.type) {
-    case 'text':
-      return message.text?.body ?? '';
-    case 'image':
-      return message.image?.caption || '[image]';
-    case 'video':
-      return message.video?.caption || '[video]';
-    case 'document':
-      return message.document?.caption || message.document?.filename || '[document]';
-    default:
-      return `[${message.type}]`;
-  }
 }
 
 /** Maps the `history_context.status` Meta puts on historical messages to our Message.status values. */
@@ -100,20 +88,27 @@ export async function handleCoexistenceWebhookChange(args: {
     where: phoneNumberId ? { phoneNumberId } : { wabaId: args.entryId },
     select: { accountId: true },
   });
-  if (!config) {
-    console.error('[webhook] no config for coexistence event:', args.field, phoneNumberId ?? args.entryId);
-    return;
-  }
+  // The first sync can arrive while the number is still being connected.
+  if (!config) throw new NotReadyError(`no account for ${args.field} of ${phoneNumberId ?? args.entryId}`);
+  const { accountId } = config;
 
   switch (args.field) {
     case 'smb_message_echoes':
       for (const echo of value.message_echoes ?? []) {
-        await mirrorMessages(config.accountId, echo.to ?? '', [echo], () => true);
+        if (echo.type === 'edit' || echo.type === 'revoke') await applyEditOrRevoke(accountId, echo);
+        else await mirrorMessages(accountId, recipientOf(echo), [echo], () => true);
       }
       break;
     case 'smb_app_state_sync':
       for (const item of value.state_sync ?? []) {
-        await syncContact(config.accountId, item);
+        // Removing a contact in the phone app must not delete CRM history here.
+        if (item.type !== 'contact' || item.action === 'remove') continue;
+        await resolveContact(accountId, {
+          phone: item.contact?.phone_number,
+          waUserId: item.contact?.user_id,
+          username: item.contact?.username,
+          name: item.contact?.full_name || item.contact?.first_name,
+        });
       }
       break;
     case 'history':
@@ -123,117 +118,91 @@ export async function handleCoexistenceWebhookChange(args: {
           continue;
         }
         for (const thread of chunk.threads ?? []) {
-          const threadPhone = normalizePhone(thread.id);
+          const phone = normalizePhone(thread.id ?? thread.context?.wa_id ?? '');
+          const waUserId = thread.context?.user_id;
           await mirrorMessages(
-            config.accountId,
-            thread.id,
+            accountId,
+            { phone, waUserId, username: thread.context?.username },
             thread.messages ?? [],
-            (m) => (m.from ? normalizePhone(m.from) !== threadPhone : m.to != null)
+            (m) => {
+              if (waUserId && m.from_user_id === waUserId) return false;
+              if (m.from) return normalizePhone(m.from) !== phone;
+              return m.to != null || m.to_user_id != null;
+            }
           );
         }
+      }
+      for (const message of value.messages ?? []) {
+        const sender = { phone: message.from, waUserId: message.from_user_id };
+        await mirrorMessages(accountId, sender, [message], () => false);
+      }
+      for (const echo of value.message_echoes ?? []) {
+        await mirrorMessages(accountId, recipientOf(echo), [echo], () => true);
       }
       break;
   }
 }
 
-async function findOrCreateContactId(accountId: string, phone: string, name?: string): Promise<string | null> {
-  const existing = await findExistingContact(accountId, phone);
-  if (existing) return existing.id;
-  try {
-    const created = await prisma.contact.create({ data: { accountId, phone, name: name || phone } });
-    return created.id;
-  } catch (err) {
-    if (isUniqueViolation(err)) return (await findExistingContact(accountId, phone))?.id ?? null;
-    console.error('[webhook] coexistence contact create error:', err);
-    return null;
-  }
-}
-
-async function findOrCreateConversationId(accountId: string, contactId: string) {
-  const existing = await prisma.conversation.findFirst({
-    where: { accountId, contactId },
-    orderBy: { createdAt: 'asc' },
-  });
-  if (existing) return existing;
-  try {
-    return await prisma.conversation.create({ data: { accountId, contactId } });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return prisma.conversation.findFirst({ where: { accountId, contactId }, orderBy: { createdAt: 'asc' } });
-    }
-    console.error('[webhook] coexistence conversation create error:', err);
-    return null;
-  }
+function recipientOf(echo: WhatsAppMessage): WhatsAppIdentity {
+  return { phone: echo.to, waUserId: echo.to_user_id };
 }
 
 /**
- * Stores messages exchanged with one customer, skipping any whose wamid
- * is already saved (a send made through this gateway, or a replayed
- * chunk), and advances the conversation preview only if they are newer
- * than what it already shows.
+ * Stores messages exchanged with one customer, skipping any we already have
+ * (a send made through this gateway, or a replayed chunk), and advances the
+ * conversation preview only if they are newer than what it already shows.
  */
 async function mirrorMessages(
   accountId: string,
-  customerPhoneRaw: string,
-  messages: AppMessage[],
-  isFromBusiness: (message: AppMessage) => boolean
+  customer: WhatsAppIdentity,
+  messages: WhatsAppMessage[],
+  isFromBusiness: (message: WhatsAppMessage) => boolean
 ): Promise<void> {
-  const phone = normalizePhone(customerPhoneRaw);
-  if (!phone || messages.length === 0) return;
+  if (messages.length === 0) return;
+  const resolved = await resolveContact(accountId, customer);
+  if (!resolved) return;
+  const { conversation } = await resolveConversation(accountId, resolved.contact.id);
 
-  const contactId = await findOrCreateContactId(accountId, phone);
-  if (!contactId) return;
-  const conversation = await findOrCreateConversationId(accountId, contactId);
-  if (!conversation) return;
-
-  const known = await prisma.message.findMany({
-    where: { accountId, messageId: { in: messages.map((m) => m.id) } },
-    select: { messageId: true },
-  });
-  const knownIds = new Set(known.map((m) => m.messageId));
-  const fresh = messages.filter((m) => !knownIds.has(m.id));
-  if (fresh.length === 0) return;
-
-  const rows = fresh.map((m) => {
-    const fromBusiness = isFromBusiness(m);
+  const items = messages.map((message) => {
+    const content = readMessageContent(message);
+    const fromBusiness = isFromBusiness(message);
     return {
-      accountId,
-      conversationId: conversation.id,
-      senderType: fromBusiness ? 'agent' : 'customer',
-      contentType: 'text',
-      contentText: describeAppMessage(m),
-      messageId: m.id,
-      status: mapHistoryStatus(m.history_context?.status, fromBusiness),
-      createdAt: new Date(parseInt(m.timestamp, 10) * 1000),
+      content,
+      row: {
+        accountId,
+        conversationId: conversation.id,
+        senderType: fromBusiness ? 'agent' : 'customer',
+        contentType: content.contentType,
+        contentText: content.contentText,
+        mediaUrl: content.media ? mediaPath(content.media.mediaId) : null,
+        messageId: message.id,
+        status: mapHistoryStatus(message.history_context?.status, fromBusiness),
+        createdAt: sentAt(message),
+      },
     };
   });
-  await prisma.message.createMany({ data: rows });
+  const newest = items.reduce((a, b) => (b.row.createdAt > a.row.createdAt ? b : a));
 
-  const newest = rows.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
-  if (!conversation.lastMessageAt || newest.createdAt > conversation.lastMessageAt) {
-    await prisma.conversation.update({
-      where: { id: conversation.id },
-      data: { lastMessageText: newest.contentText || `[${fresh.length} messages]`, lastMessageAt: newest.createdAt },
-    });
-  }
-}
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.message.createMany({ data: items.map((i) => i.row), skipDuplicates: true });
 
-async function syncContact(
-  accountId: string,
-  item: NonNullable<CoexistenceValue['state_sync']>[number]
-): Promise<void> {
-  // Removing a contact in the phone app must not delete CRM history here.
-  if (item.type !== 'contact' || item.action === 'remove') return;
-  const phone = normalizePhone(item.contact?.phone_number ?? '');
-  if (!phone) return;
-  const name = item.contact?.full_name || item.contact?.first_name || undefined;
-
-  const existing = await findExistingContact(accountId, phone);
-  if (existing) {
-    if (name && (!existing.name || existing.name === existing.phone)) {
-      await prisma.contact.update({ where: { id: existing.id }, data: { name } });
+    for (const { content, row } of items) {
+      if (!content.media) continue;
+      await enqueueMedia(tx, accountId, content.media);
+      // History first mentions a photo as "[image]" and sends the file later.
+      await tx.message.updateMany({
+        where: { accountId, messageId: row.messageId, contentType: 'text', mediaUrl: null, templateName: null },
+        data: { contentType: row.contentType, contentText: row.contentText, mediaUrl: row.mediaUrl },
+      });
     }
-    return;
-  }
-  await findOrCreateContactId(accountId, phone, name);
+
+    if (count === 0) return;
+    await tx.conversation.updateMany({
+      where: {
+        id: conversation.id,
+        OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: newest.row.createdAt } }],
+      },
+      data: { lastMessageText: newest.content.preview, lastMessageAt: newest.row.createdAt },
+    });
+  });
 }

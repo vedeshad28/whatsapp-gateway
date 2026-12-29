@@ -6,6 +6,7 @@ import {
   phoneVariants,
   phonesMatch,
   sanitizePhoneForMeta,
+  withCountryCode,
 } from "./phone-utils";
 
 describe("sanitizePhoneForMeta", () => {
@@ -41,8 +42,7 @@ describe("phonesMatch", () => {
     expect(phonesMatch("+37063949836", "37063949836")).toBe(true);
   });
 
-  it("matches across trunk-prefix variants by last-8 fallback", () => {
-    // Lithuanian trunk-0 variant. Last 8 digits ("63949836") collide.
+  it("matches a number written with a stray trunk 0", () => {
     expect(phonesMatch("370063949836", "37063949836")).toBe(true);
   });
 
@@ -50,16 +50,56 @@ describe("phonesMatch", () => {
     expect(phonesMatch("+37063949836", "+37063949837")).toBe(false);
   });
 
-  it("rejects very short inputs that would false-positive on tail match", () => {
-    // Only 7 digits — the last-8 fallback is gated to len>=8 on both
-    // sides to avoid declaring "12345" and "67890-12345" a match.
+  it("never treats two customers as one because their last digits agree", () => {
+    // Regression: only the last 8 digits were compared, so one customer's
+    // bill could go to the other.
+    expect(phonesMatch("919845123456", "917345123456")).toBe(false);
+    expect(phonesMatch("+91 98451 23456", "+971 5 4512 3456")).toBe(false);
+    expect(phonesMatch("6591234567", "916591234567")).toBe(false);
+  });
+
+  it("keeps a 0 that is part of the number (Italy)", () => {
+    expect(phonesMatch("3903312345678", "393312345678")).toBe(false);
+  });
+
+  it("does not guess a missing country code", () => {
+    expect(phonesMatch("9845123456", "919845123456")).toBe(false);
+  });
+
+  it("accepts Indian numbers written with a trunk 0", () => {
+    expect(phonesMatch("+91 098451 23456", "919845123456")).toBe(true);
+  });
+
+  it("rejects very short inputs that only share a tail", () => {
     expect(phonesMatch("1234567", "1234567")).toBe(true);
     expect(phonesMatch("1234567", "9991234567")).toBe(false);
   });
 
   it("ignores formatting noise on both sides", () => {
     expect(phonesMatch("+370 6 394 9836", "37063949836")).toBe(true);
-    expect(phonesMatch("(415) 555-1212", "+1 415-555-1212")).toBe(true);
+    expect(phonesMatch("+1 (415) 555-1212", "+1 415-555-1212")).toBe(true);
+  });
+});
+
+describe("withCountryCode", () => {
+  const OWN = "+91 63855 42775";
+
+  it("completes an Indian number when the salon is Indian", () => {
+    expect(withCountryCode("98451 23456", OWN)).toBe("919845123456");
+    expect(withCountryCode("098451 23456", OWN)).toBe("919845123456");
+  });
+
+  it("leaves complete numbers alone", () => {
+    expect(withCountryCode("+919845123456", OWN)).toBe("919845123456");
+    expect(withCountryCode("919845123456", OWN)).toBe("919845123456");
+    // Ten digits, but the + says the code is there: Singapore.
+    expect(withCountryCode("+6591234567", OWN)).toBe("6591234567");
+  });
+
+  it("does not guess for salons elsewhere, or for odd lengths", () => {
+    expect(withCountryCode("9845123456", "+1 415 555 1212")).toBe("9845123456");
+    expect(withCountryCode("9845123456", null)).toBe("9845123456");
+    expect(withCountryCode("984512345", OWN)).toBe("984512345");
   });
 });
 

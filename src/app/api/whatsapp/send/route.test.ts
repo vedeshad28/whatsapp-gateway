@@ -65,9 +65,9 @@ vi.mock('@/lib/db', () => ({
     },
     message: {
       findFirst: vi.fn(async () => null),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        messageInserts.push(data);
-        return { id: 'msg-1', ...data };
+      upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => {
+        messageInserts.push(create);
+        return { id: 'msg-1', ...create };
       }),
     },
   },

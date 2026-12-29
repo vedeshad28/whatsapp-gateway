@@ -85,31 +85,24 @@ async function handleStatusUpdate(value: TemplateStatusUpdateValue): Promise<voi
 
   const status = normalizeStatus(value.event);
 
-  try {
-    const result = await prisma.messageTemplate.updateMany({
-      where: { metaTemplateId },
-      data: {
-        status,
-        rejectionReason: status === 'REJECTED' ? value.reason ?? 'Rejected by Meta' : null,
-        submissionError: null,
-      },
-    });
-    if (result.count === 0) {
-      console.warn(
-        '[template-webhook] status update received for unknown template:',
-        metaTemplateId,
-        value.message_template_name
-      );
-    } else if (result.count > 1) {
-      console.warn(
-        `[template-webhook] status update matched ${result.count} rows for meta_template_id ${metaTemplateId} — investigate.`
-      );
-    }
-  } catch (err) {
-    console.error(
-      '[template-webhook] status update failed for meta_template_id',
+  // A database error is left to throw: the saved event is then tried again.
+  const result = await prisma.messageTemplate.updateMany({
+    where: { metaTemplateId },
+    data: {
+      status,
+      rejectionReason: status === 'REJECTED' ? value.reason ?? 'Rejected by Meta' : null,
+      submissionError: null,
+    },
+  });
+  if (result.count === 0) {
+    console.warn(
+      '[template-webhook] status update received for unknown template:',
       metaTemplateId,
-      err
+      value.message_template_name
+    );
+  } else if (result.count > 1) {
+    console.warn(
+      `[template-webhook] status update matched ${result.count} rows for meta_template_id ${metaTemplateId} — investigate.`
     );
   }
 }
@@ -126,18 +119,10 @@ async function handleQualityUpdate(value: TemplateQualityUpdateValue): Promise<v
   const score =
     raw && ['GREEN', 'YELLOW', 'RED'].includes(raw.toUpperCase()) ? raw.toUpperCase() : null;
 
-  try {
-    await prisma.messageTemplate.updateMany({
-      where: { metaTemplateId },
-      data: { qualityScore: score },
-    });
-  } catch (err) {
-    console.error(
-      '[template-webhook] quality update failed for meta_template_id',
-      metaTemplateId,
-      err
-    );
-  }
+  await prisma.messageTemplate.updateMany({
+    where: { metaTemplateId },
+    data: { qualityScore: score },
+  });
 }
 
 /**

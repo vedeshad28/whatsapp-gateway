@@ -2,7 +2,7 @@
 // Broadcast dispatch — the fire-and-forget send loop behind
 // POST /api/account/broadcasts. Reuses the exact same per-message
 // primitives the gateway's own send paths use
-// (resolveConversationByPhone + sendMessageToConversation) — a
+// (sendMessageToConversation) — a
 // broadcast is just that, called once per recipient.
 //
 // Runs in-process, sequentially, with a small delay between sends so
@@ -17,7 +17,8 @@
 // ============================================================
 
 import { prisma } from '@/lib/db';
-import { resolveConversationByPhone } from '@/lib/whatsapp/resolve-conversation';
+import { contactLabel } from '@/lib/contacts/label';
+import { resolveConversation } from '@/lib/contacts/identity';
 import { sendMessageToConversation, SendMessageError } from '@/lib/whatsapp/send-message';
 
 const SEND_DELAY_MS = 300;
@@ -31,13 +32,12 @@ function buildBodyParams(
   bodyVariableCount: number,
   bodyParams: Record<string, string> | null,
   useContactNameVar: number | null,
-  contactName: string | null,
-  contactPhone: string
+  contactName: string
 ): string[] {
   const body: string[] = [];
   for (let i = 1; i <= bodyVariableCount; i++) {
     if (useContactNameVar === i) {
-      body.push(contactName ?? contactPhone);
+      body.push(contactName);
     } else {
       body.push(bodyParams?.[String(i)] ?? '');
     }
@@ -70,14 +70,10 @@ export async function dispatchBroadcast(broadcastId: string): Promise<void> {
 
   for (const recipient of recipients) {
     try {
-      const resolved = await resolveConversationByPhone(
-        broadcast.accountId,
-        recipient.contact.phone,
-        recipient.contact.name
-      );
+      const { conversation } = await resolveConversation(broadcast.accountId, recipient.contactId);
 
       const result = await sendMessageToConversation(broadcast.accountId, {
-        conversationId: resolved.conversationId,
+        conversationId: conversation.id,
         messageType: 'template',
         templateName: broadcast.template.name,
         templateLanguage: broadcast.template.language,
@@ -86,8 +82,7 @@ export async function dispatchBroadcast(broadcastId: string): Promise<void> {
             bodyVariableCount,
             bodyParams,
             broadcast.useContactNameVar,
-            recipient.contact.name,
-            recipient.contact.phone
+            contactLabel(recipient.contact)
           ),
           // Same value for every recipient — a broadcast sends
           // identical content to everyone, unlike salon-saas's

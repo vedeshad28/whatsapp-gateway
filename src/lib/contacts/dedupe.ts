@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils';
+import { normalizePhone, phoneLookupForms, phonesMatch } from '@/lib/whatsapp/phone-utils';
 
 /**
  * Contact de-duplication helpers, shared by the inbound webhook and
@@ -7,8 +7,7 @@ import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils';
  * number" means.
  *
  * The canonical key is `normalizePhone` (digits-only). `phonesMatch`
- * adds trunk-prefix tolerance (last-8-digit match) for the softer
- * "possible duplicate" comparison.
+ * also accepts a stray trunk 0, but always compares the whole number.
  */
 
 /** Canonical de-dup key for a phone string (digits only). */
@@ -19,15 +18,13 @@ export function normalizeKey(phone: string): string {
 /** Minimal shape we need back from a contacts lookup. */
 export interface ExistingContact {
   id: string;
-  phone: string;
+  phone: string | null;
   name?: string | null;
 }
 
 /**
  * Find an existing contact in `accountId` whose phone matches `phone`,
- * or null. Pre-filters in SQL by the last-8-digit suffix (so we don't
- * pull every contact), then applies the strict `phonesMatch` in JS on
- * the small candidate set.
+ * or null. Prefers the identical number over a trunk-0 spelling of it.
  */
 export async function findExistingContact(
   accountId: string,
@@ -36,14 +33,13 @@ export async function findExistingContact(
   const normalized = normalizePhone(phone);
   if (!normalized) return null;
 
-  const suffix = normalized.length >= 8 ? normalized.slice(-8) : normalized;
-
   const candidates = await prisma.contact.findMany({
-    where: { accountId, phone: { endsWith: suffix } },
+    where: { accountId, phone: { in: phoneLookupForms(normalized) } },
     select: { id: true, phone: true, name: true },
   });
 
-  return candidates.find((c) => phonesMatch(c.phone, phone)) ?? null;
+  const matches = candidates.filter((c) => c.phone && phonesMatch(c.phone, normalized));
+  return matches.find((c) => c.phone === normalized) ?? matches[0] ?? null;
 }
 
 /**
@@ -51,7 +47,7 @@ export async function findExistingContact(
  * `phone` (vs only a fuzzy trunk-variant match).
  */
 export function isExactMatch(existing: ExistingContact, phone: string): boolean {
-  return normalizeKey(existing.phone) === normalizeKey(phone);
+  return normalizeKey(existing.phone ?? '') === normalizeKey(phone);
 }
 
 /**

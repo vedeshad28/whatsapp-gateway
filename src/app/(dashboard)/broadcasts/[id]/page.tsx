@@ -14,7 +14,7 @@ import {
 
 interface Recipient {
   id: string;
-  contact: { id: string; name: string | null; phone: string };
+  contact: { id: string; name: string | null; phone: string | null };
   status: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
   error_message: string | null;
 }
@@ -100,7 +100,7 @@ export default function BroadcastDetailPage({ params }: { params: Promise<{ id: 
           {broadcast.recipients.map((r) => (
             <TableRow key={r.id}>
               <TableCell className="font-medium text-foreground">{r.contact.name ?? '—'}</TableCell>
-              <TableCell className="text-muted-foreground">{r.contact.phone}</TableCell>
+              <TableCell className="text-muted-foreground">{r.contact.phone ?? '—'}</TableCell>
               <TableCell>
                 <Badge variant={STATUS_VARIANT[r.status]}>{r.status}</Badge>
               </TableCell>

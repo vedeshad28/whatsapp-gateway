@@ -14,6 +14,7 @@
 // ============================================================
 
 import { prisma } from '@/lib/db';
+import { contactLabel } from '@/lib/contacts/label';
 import { metaCodeOf } from '@/lib/whatsapp/meta-error';
 import {
   sendTextMessage,
@@ -265,12 +266,14 @@ export async function sendMessageToConversation(
   }
 
   const contact = conversation.contact;
-  if (!contact?.phone) {
+  if (!contact?.phone && !contact?.waUserId) {
     throw new SendMessageError('invalid_phone', 'Contact phone number not found', 400);
   }
 
-  const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
-  if (!isValidE164(sanitizedPhone)) {
+  // Customers with a WhatsApp username may have no visible number; Meta
+  // accepts their user id instead. A known number always wins.
+  const sanitizedPhone = contact.phone ? sanitizePhoneForMeta(contact.phone) : null;
+  if (sanitizedPhone !== null && !isValidE164(sanitizedPhone)) {
     throw new SendMessageError('invalid_phone', 'Invalid phone number format', 400);
   }
 
@@ -341,12 +344,12 @@ export async function sendMessageToConversation(
     }
   }
 
-  const attempt = async (phone: string): Promise<string> => {
+  const attempt = async (to: string): Promise<string> => {
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
         phoneNumberId: config.phoneNumberId,
         accessToken,
-        to: phone,
+        to,
         templateName: templateName!,
         language: templateLanguage || 'en_US',
         template: templateRow ?? undefined,
@@ -360,7 +363,7 @@ export async function sendMessageToConversation(
       const result = await sendMediaMessage({
         phoneNumberId: config.phoneNumberId,
         accessToken,
-        to: phone,
+        to,
         kind: messageType as MediaKind,
         link: mediaUrl!,
         caption: contentText || undefined,
@@ -375,7 +378,7 @@ export async function sendMessageToConversation(
         const result = await sendInteractiveButtons({
           phoneNumberId: config.phoneNumberId,
           accessToken,
-          to: phone,
+          to,
           bodyText: p.body,
           headerText: p.header || undefined,
           footerText: p.footer || undefined,
@@ -387,7 +390,7 @@ export async function sendMessageToConversation(
       const result = await sendInteractiveList({
         phoneNumberId: config.phoneNumberId,
         accessToken,
-        to: phone,
+        to,
         bodyText: p.body,
         buttonLabel: p.button_label,
         headerText: p.header || undefined,
@@ -400,7 +403,7 @@ export async function sendMessageToConversation(
     const result = await sendTextMessage({
       phoneNumberId: config.phoneNumberId,
       accessToken,
-      to: phone,
+      to,
       text: contentText!,
       contextMessageId,
     });
@@ -413,13 +416,13 @@ export async function sendMessageToConversation(
   let waMessageId = '';
   let workingPhone = sanitizedPhone;
   try {
-    const variants = phoneVariants(sanitizedPhone);
+    const variants = sanitizedPhone ? phoneVariants(sanitizedPhone) : [contact.waUserId!];
     let lastError: unknown = null;
 
     for (const variant of variants) {
       try {
         waMessageId = await attempt(variant);
-        workingPhone = variant;
+        if (sanitizedPhone) workingPhone = variant;
         lastError = null;
         break;
       } catch (err) {
@@ -464,23 +467,24 @@ export async function sendMessageToConversation(
         )
       : null;
 
-  const messageRecord = await prisma.message.create({
-    data: {
-      accountId,
-      conversationId,
-      senderType,
-      contentType: messageType,
-      contentText: interactiveBody ?? contentText ?? renderedTemplateText ?? null,
-      mediaUrl: mediaUrl || null,
-      templateName: templateName || null,
-      interactivePayload:
-        messageType === 'interactive'
-          ? (interactivePayload as unknown as object)
-          : undefined,
-      messageId: waMessageId,
-      status: 'sent',
-      replyToMessageId: replyToMessageId || null,
-    },
+  const content = {
+    senderType,
+    contentType: messageType,
+    contentText: interactiveBody ?? contentText ?? renderedTemplateText ?? null,
+    mediaUrl: mediaUrl || null,
+    templateName: templateName || null,
+    interactivePayload:
+      messageType === 'interactive'
+        ? (interactivePayload as unknown as object)
+        : undefined,
+    replyToMessageId: replyToMessageId || null,
+  };
+  // An upsert because Meta's copy of this same message (phone app sync) can
+  // be saved first; ours has the full content, but its status may be newer.
+  const messageRecord = await prisma.message.upsert({
+    where: { accountId_messageId: { accountId, messageId: waMessageId } },
+    create: { accountId, conversationId, messageId: waMessageId, status: 'sent', ...content },
+    update: content,
   });
 
   const lastMessageText =
@@ -504,7 +508,7 @@ export async function sendMessageToConversation(
       type: 'DEBIT',
       amount: 1,
       balance: updatedWallet.balance,
-      description: `Message to ${contact.phone}`,
+      description: `Message to ${contact.phone ?? contactLabel(contact)}`,
     },
   });
 

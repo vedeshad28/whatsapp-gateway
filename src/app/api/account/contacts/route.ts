@@ -17,6 +17,8 @@ import {
   toSessionErrorResponse,
 } from '@/lib/auth/session-context';
 import { resolveWorkspaceAccountId } from '@/lib/auth/workspace-account';
+import { findExistingContact } from '@/lib/contacts/dedupe';
+import { isValidE164, withCountryCode } from '@/lib/whatsapp/phone-utils';
 
 export async function GET(request: Request) {
   try {
@@ -44,6 +46,7 @@ export async function GET(request: Request) {
         id: c.id,
         name: c.name,
         phone: c.phone,
+        username: c.waUsername,
         created_at: c.createdAt,
         tags: c.tags.map((ct) => ({ id: ct.tag.id, name: ct.tag.name, color: ct.tag.color })),
       })),
@@ -75,11 +78,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const phone = body.phone.trim();
+    const config = await prisma.whatsappConfig.findUnique({
+      where: { accountId },
+      select: { displayPhoneNumber: true },
+    });
+    const phone = withCountryCode(body.phone, config?.displayPhoneNumber);
+    // Still ten digits without a + is a number missing its country code. Saving it
+    // would message whoever owns that number in another country.
+    if (!isValidE164(phone) || (!body.phone.trim().startsWith('+') && phone.length <= 10)) {
+      return NextResponse.json(
+        { error: 'Enter the full number with its country code, for example +91 98765 43210' },
+        { status: 400 }
+      );
+    }
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : null;
 
+    const existing = await findExistingContact(accountId, phone);
     const contact = await prisma.contact.upsert({
-      where: { accountId_phone: { accountId, phone } },
+      where: existing ? { id: existing.id } : { accountId_phone: { accountId, phone } },
       create: { accountId, phone, name },
       update: name ? { name } : {},
     });

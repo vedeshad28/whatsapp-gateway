@@ -17,19 +17,68 @@ export function normalizePhone(phone: string): string {
   return phone.replace(/\D/g, '')
 }
 
+/** ITU country codes that are exactly two digits long. 1 and 7 are one digit; every other code is three. */
+const TWO_DIGIT_COUNTRY_CODES = new Set([
+  '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49',
+  '51', '52', '53', '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84',
+  '86', '90', '91', '92', '93', '94', '95', '98',
+])
+
+/** Country codes whose numbers really do start with 0 (Italy, Ivory Coast, Gabon, Congo), so the 0 must stay. */
+const ZERO_IS_SIGNIFICANT = new Set(['39', '225', '241', '242'])
+
+function countryCodeOf(digits: string): string {
+  if (digits.startsWith('1') || digits.startsWith('7')) return digits.slice(0, 1)
+  const two = digits.slice(0, 2)
+  return TWO_DIGIT_COUNTRY_CODES.has(two) ? two : digits.slice(0, 3)
+}
+
 /**
- * Compare two phone numbers accounting for trunk prefix differences.
- * e.g. "370063949836" (with trunk 0) matches "37063949836" (without trunk 0)
- * by comparing the last 8 digits.
+ * The identity of a phone number: its full digits, minus a domestic trunk 0
+ * wrongly kept after the country code ("+91 0 98451..." is "+91 98451...").
+ * Two numbers belong to the same person only when their keys are equal.
+ */
+export function phoneKey(phone: string): string {
+  const digits = normalizePhone(phone)
+  const cc = countryCodeOf(digits)
+  if (digits.length <= 8 || ZERO_IS_SIGNIFICANT.has(cc)) return digits
+  return digits.startsWith('0', cc.length) ? cc + digits.slice(cc.length + 1) : digits
+}
+
+/** Every stored spelling that has the same `phoneKey` as `phone`, for an exact, indexed lookup. */
+export function phoneLookupForms(phone: string): string[] {
+  const digits = normalizePhone(phone)
+  if (!digits) return []
+  const key = phoneKey(digits)
+  const cc = countryCodeOf(key)
+  const forms = new Set([digits, key])
+  if (key.length > 8 && !ZERO_IS_SIGNIFICANT.has(cc)) forms.add(cc + '0' + key.slice(cc.length))
+  return [...forms].flatMap((form) => [form, '+' + form])
+}
+
+/**
+ * The full digits of a number typed or imported without its country code.
+ * Many salons keep customers as "98451 23456". When the salon's own WhatsApp
+ * number is Indian, such a number is Indian too, which is also how Meta reads
+ * it. A leading + always means the country code is there. Anything we cannot
+ * be sure about is returned unchanged.
+ */
+export function withCountryCode(phone: string, ownNumber: string | null | undefined): string {
+  const digits = normalizePhone(phone)
+  if (phone.trim().startsWith('+') || !/^91\d{10}$/.test(normalizePhone(ownNumber ?? ''))) return digits
+  const national = /^0?([6-9]\d{9})$/.exec(digits)
+  return national ? '91' + national[1] : digits
+}
+
+/**
+ * True when both strings are the same phone number, ignoring formatting and a
+ * stray trunk 0. The WHOLE number must match: comparing only the last digits
+ * once made different customers (919845123456 and 917345123456) look like the
+ * same person and sent one customer's bill to the other. A number without its
+ * country code is ambiguous, so it matches nothing but itself.
  */
 export function phonesMatch(phone1: string, phone2: string): boolean {
-  const n1 = normalizePhone(phone1)
-  const n2 = normalizePhone(phone2)
-  if (n1 === n2) return true
-  if (n1.length >= 8 && n2.length >= 8) {
-    return n1.slice(-8) === n2.slice(-8)
-  }
-  return false
+  return phoneKey(phone1) === phoneKey(phone2)
 }
 
 /**

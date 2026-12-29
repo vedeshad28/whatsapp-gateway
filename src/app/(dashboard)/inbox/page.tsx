@@ -1,5 +1,6 @@
 'use client';
 
+import { contactLabel } from '@/lib/contacts/label';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -10,7 +11,7 @@ import { FileText, Send } from 'lucide-react';
 
 interface ConversationSummary {
   id: string;
-  contact: { id: string; name: string | null; phone: string };
+  contact: { id: string; name: string | null; phone: string | null };
   last_message_text: string | null;
   last_message_at: string | null;
   unread_count: number;
@@ -30,7 +31,7 @@ interface Message {
 interface Contact {
   id: string;
   name: string | null;
-  phone: string;
+  phone: string | null;
 }
 
 const POLL_INTERVAL_MS = 3000;
@@ -48,6 +49,9 @@ function renderMessageContent(m: Message, onMediaLoad: () => void) {
         {m.content_text && <span className="px-2 pb-1">{m.content_text}</span>}
       </div>
     );
+  }
+  if (m.media_url && m.content_type === 'sticker') {
+    return <img src={m.media_url} alt="Sticker" onLoad={onMediaLoad} className="size-32 object-contain" />;
   }
   if (m.media_url && m.content_type === 'video') {
     return (
@@ -222,7 +226,7 @@ function InboxPageInner() {
     const body: Record<string, string> = { workspace_id: workspaceId, text: text.trim() };
     if (selectedId) {
       body.conversation_id = selectedId;
-    } else if (pendingContact) {
+    } else if (pendingContact?.phone) {
       body.to = pendingContact.phone;
       if (pendingContact.name) body.name = pendingContact.name;
     } else {
@@ -277,7 +281,7 @@ function InboxPageInner() {
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium text-foreground">
-                      {c.contact.name ?? c.contact.phone}
+                      {contactLabel(c.contact)}
                     </span>
                     {c.unread_count > 0 && (
                       <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-medium text-primary-foreground">
@@ -304,10 +308,10 @@ function InboxPageInner() {
           <>
             <div className="border-b border-border px-4 py-3">
               <p className="text-sm font-medium text-foreground">
-                {headerContact.name ?? headerContact.phone}
+                {contactLabel(headerContact)}
               </p>
               {headerContact.name && (
-                <p className="text-xs text-muted-foreground">{headerContact.phone}</p>
+                <p className="text-xs text-muted-foreground">{headerContact.phone ?? 'No phone number shared'}</p>
               )}
             </div>
 

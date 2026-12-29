@@ -357,17 +357,14 @@ const ok = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(v1));
 
 ### Delivery semantics
 
-Delivery is **best-effort**: a single attempt per event with a short
-timeout, and **redirects are not followed**. `message.status_updated`
-covers messages wacrm stores (inbox + API sends), not broadcast-only
-sends, and — because providers re-send and re-order status callbacks —
-the same status may arrive more than once or out of order; **dedupe on
-`id` and don't assume ordering**. Each consecutive failure increments
-`failure_count`; after enough consecutive failures the endpoint is
-auto-disabled (`is_active: false`) — re-enable it with `PATCH` (which
-resets the counter). Durable retry-with-backoff (a delivery queue) is a
-future enhancement; today, treat missed deliveries as possible and
-reconcile with the read endpoints when it matters.
+Delivery is **at least once**. A failed attempt (timeout or any non-2xx
+answer) is repeated with growing waits for about a day, so an endpoint may
+receive an event twice or out of order: use the payload's `id`, which is the
+same on every attempt, to ignore repeats. Each attempt carries a new
+signature timestamp. An endpoint that has failed at least 50 times and for
+7 days without one success is switched off (`is_active: false`) —
+re-enable it with `PATCH` (which also resets the failure streak).
+**Redirects are not followed.**
 
 **Target restrictions (SSRF).** The `url` must be `https://` and must
 resolve to a public address — requests to `localhost`, private/RFC1918
@@ -379,5 +376,5 @@ internal targets are refused at delivery time.
 The public API now covers messaging, contacts, conversations,
 broadcasts, and outbound webhooks — the full scope of
 [#245](https://github.com/ArnasDon/wacrm/issues/245). Future ideas
-(deals/pipelines, templates, flows, a delivery queue for webhooks) are
+(deals/pipelines, templates, flows) are
 not yet scheduled.

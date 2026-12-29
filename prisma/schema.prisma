@@ -67,6 +67,7 @@ model Account {
   conversations      Conversation[]
   messages           Message[]
   webhookEndpoints   WebhookEndpoint[]
+  mediaFiles         MediaFile[]
   wallet             AccountWallet?
   walletTransactions WalletTransaction[]
   pipelines          Pipeline[]
@@ -138,7 +139,12 @@ model Contact {
   id            String         @id @default(uuid())
   accountId     String         @map("account_id")
   account       Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  phone         String
+  /// Digits only, with country code. Null for a customer who hides their
+  /// number behind a WhatsApp username: they are known only by waUserId.
+  phone         String?
+  /// Meta's business-scoped user id ("IN.1349..."), sent with every message.
+  waUserId      String?        @map("wa_user_id")
+  waUsername    String?        @map("wa_username")
   name          String?
   /// Optional CRM fields — whitelisted subjects for Automations'
   /// contact_field condition and Flows' condition node.
@@ -155,6 +161,7 @@ model Contact {
   flowRuns      FlowRun[]
 
   @@unique([accountId, phone])
+  @@unique([accountId, waUserId])
   @@map("contacts")
 }
 
@@ -202,9 +209,58 @@ model Message {
   interactivePayload Json?        @map("interactive_payload")
   createdAt          DateTime     @default(now()) @map("created_at")
 
+  /// Meta can deliver the same message twice; it must be stored once.
+  @@unique([accountId, messageId])
   @@index([accountId])
   @@index([messageId])
   @@map("messages")
+}
+
+/// Every change Meta sends us, saved before it is processed so that a
+/// failure or restart never loses a customer's message.
+model InboundEvent {
+  id            String    @id @default(uuid())
+  field         String
+  /// The WABA id Meta puts on the webhook entry.
+  entryId       String    @map("entry_id")
+  payload       Json
+  /// 'pending' | 'processing' | 'done' | 'failed'
+  status        String    @default("pending")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt])
+  @@map("inbound_events")
+}
+
+/// Our own copy of a customer's photo, voice note or file. Meta deletes
+/// its copy after about 7 days.
+model MediaFile {
+  id            String    @id @default(uuid())
+  accountId     String    @map("account_id")
+  account       Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  /// Meta's media id, the last part of Message.mediaUrl.
+  mediaId       String    @map("media_id")
+  mimeType      String?   @map("mime_type")
+  filename      String?
+  size          Int?
+  data          Bytes?
+  /// 'pending' | 'processing' | 'stored' | 'too_large' | 'failed'
+  status        String    @default("pending")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  storedAt      DateTime? @map("stored_at") @db.Timestamptz(3)
+
+  @@unique([accountId, mediaId])
+  @@index([status, nextAttemptAt])
+  @@map("media_files")
 }
 
 model AccountWallet {
@@ -243,10 +299,36 @@ model WebhookEndpoint {
   isActive       Boolean   @default(true) @map("is_active")
   lastDeliveryAt DateTime? @map("last_delivery_at")
   failureCount   Int       @default(0) @map("failure_count")
+  /// When the current unbroken run of failures began; null while healthy.
+  failingSince   DateTime? @map("failing_since") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at")
+
+  deliveries WebhookDelivery[]
 
   @@index([accountId])
   @@map("webhook_endpoints")
+}
+
+/// Outbox: one event on its way to one endpoint, retried until it arrives.
+model WebhookDelivery {
+  id            String          @id @default(uuid())
+  endpointId    String          @map("endpoint_id")
+  endpoint      WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  event         String
+  /// The exact JSON body, so every attempt carries the same event id.
+  payload       String
+  /// 'pending' | 'processing' | 'delivered' | 'failed' | 'cancelled'
+  status        String          @default("pending")
+  attempts      Int             @default(0)
+  nextAttemptAt DateTime        @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedAt      DateTime?       @map("locked_at") @db.Timestamptz(3)
+  lastError     String?         @map("last_error")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  deliveredAt   DateTime?       @map("delivered_at") @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId])
+  @@map("webhook_deliveries")
 }
 
 // ============================================================

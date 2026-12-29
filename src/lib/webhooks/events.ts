@@ -2,7 +2,7 @@
 // Outbound webhook event vocabulary — pure, no I/O.
 //
 // An endpoint subscribes to one or more of these. Adding an event is
-// one entry here plus a `dispatchWebhookEvent` call at the source of
+// one entry here plus a `enqueueWebhookEvent` call at the source of
 // the event (the DB stores subscriptions as a free `text[]`, so no
 // migration is needed — same model as API scopes).
 // ============================================================

@@ -1,5 +1,6 @@
 'use client';
 
+import { contactLabel } from '@/lib/contacts/label';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
@@ -35,7 +36,7 @@ import { Plus, Trash2, MessageSquare } from 'lucide-react';
 interface Contact {
   id: string;
   name: string | null;
-  phone: string;
+  phone: string | null;
   created_at: string;
   tags: Tag[];
 }
@@ -189,7 +190,7 @@ export default function ContactsPage() {
             {contacts.map((c) => (
               <TableRow key={c.id}>
                 <TableCell className="font-medium text-foreground">{c.name ?? '—'}</TableCell>
-                <TableCell className="text-muted-foreground">{c.phone}</TableCell>
+                <TableCell className="text-muted-foreground">{c.phone ?? '—'}</TableCell>
                 <TableCell>
                   {workspaceId && (
                     <TagPicker
@@ -208,7 +209,7 @@ export default function ContactsPage() {
                       variant="ghost"
                       size="icon-sm"
                       render={<Link href={`/inbox?contact=${c.id}`} />}
-                      aria-label={`Message ${c.name ?? c.phone}`}
+                      aria-label={`Message ${contactLabel(c)}`}
                     >
                       <MessageSquare className="size-4" />
                     </Button>
@@ -216,7 +217,7 @@ export default function ContactsPage() {
                       variant="ghost"
                       size="icon-sm"
                       onClick={() => handleDelete(c.id)}
-                      aria-label={`Delete ${c.name ?? c.phone}`}
+                      aria-label={`Delete ${contactLabel(c)}`}
                     >
                       <Trash2 className="size-4" />
                     </Button>

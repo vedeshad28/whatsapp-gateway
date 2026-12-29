@@ -1,5 +1,6 @@
 'use client';
 
+import { contactLabel } from '@/lib/contacts/label';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
@@ -43,7 +44,7 @@ interface Deal {
   value: number;
   currency: string;
   status: 'open' | 'won' | 'lost';
-  contact: { id: string; name: string | null; phone: string } | null;
+  contact: { id: string; name: string | null; phone: string | null } | null;
 }
 
 export default function PipelinesPage() {
@@ -264,7 +265,7 @@ export default function PipelinesPage() {
                     </p>
                     {deal.contact && (
                       <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {deal.contact.name ?? deal.contact.phone}
+                        {contactLabel(deal.contact)}
                       </p>
                     )}
                     {canSendMessages && (

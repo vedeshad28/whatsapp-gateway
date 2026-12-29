@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listWabaPhoneNumbers, requestSmbAppDataSync } from './meta-api';
-import { describeAppMessage, isCoexistenceWebhookField, mapHistoryStatus } from './coexistence-webhook';
+import { isCoexistenceWebhookField, mapHistoryStatus } from './coexistence-webhook';
 
 function okResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -68,15 +68,6 @@ describe('coexistence webhook helpers', () => {
     expect(isCoexistenceWebhookField('smb_app_state_sync')).toBe(true);
     expect(isCoexistenceWebhookField('history')).toBe(true);
     expect(isCoexistenceWebhookField('messages')).toBe(false);
-  });
-
-  it('renders text, captioned media and placeholders', () => {
-    const base = { id: 'w1', timestamp: '1' };
-    expect(describeAppMessage({ ...base, type: 'text', text: { body: 'See you at 4' } })).toBe('See you at 4');
-    expect(describeAppMessage({ ...base, type: 'image', image: { caption: 'Style ref' } })).toBe('Style ref');
-    expect(describeAppMessage({ ...base, type: 'image' })).toBe('[image]');
-    expect(describeAppMessage({ ...base, type: 'document', document: { filename: 'bill.pdf' } })).toBe('bill.pdf');
-    expect(describeAppMessage({ ...base, type: 'sticker' })).toBe('[sticker]');
   });
 
   it('maps history delivery states', () => {

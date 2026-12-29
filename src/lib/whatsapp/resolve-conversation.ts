@@ -11,7 +11,8 @@
 // ============================================================
 
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
-import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import { resolveConversation } from '@/lib/contacts/identity';
+import { isValidE164, withCountryCode } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { prisma } from '@/lib/db';
 
@@ -33,25 +34,25 @@ export async function resolveConversationByPhone(
   phone: string,
   name?: string | null
 ): Promise<ResolvedConversation> {
-  const sanitized = sanitizePhoneForMeta(phone);
-  if (!isValidE164(sanitized)) {
-    throw new SendMessageError(
-      'invalid_phone',
-      "'to' must be a valid phone number in E.164 format (e.g. +14155550123)",
-      400
-    );
-  }
-
   // Fail fast (and create nothing) when the account has no WhatsApp
   // connected — the same error the send would raise anyway.
   const config = await prisma.whatsappConfig.findUnique({
     where: { accountId },
-    select: { id: true },
+    select: { displayPhoneNumber: true },
   });
   if (!config) {
     throw new SendMessageError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
+      400
+    );
+  }
+
+  const sanitized = withCountryCode(phone, config.displayPhoneNumber);
+  if (!isValidE164(sanitized)) {
+    throw new SendMessageError(
+      'invalid_phone',
+      "'to' must be a valid phone number in E.164 format (e.g. +14155550123)",
       400
     );
   }
@@ -91,38 +92,10 @@ export async function resolveConversationByPhone(
   }
 
   // ---- conversation -------------------------------------------
-  const conversationId = await findOrCreateConversationRow(accountId, contactId);
-
-  return { conversationId, contactId, contactCreated };
-}
-
-/**
- * Find (oldest-first) or create the single conversation for
- * `(accountId, contactId)`. Handles the unique-index race the same
- * way the contact create does: on a conflict from a concurrent
- * create, re-resolve the winning row rather than failing the send.
- */
-async function findOrCreateConversationRow(
-  accountId: string,
-  contactId: string
-): Promise<string> {
-  const existing = await prisma.conversation.findFirst({
-    where: { accountId, contactId },
-    orderBy: { createdAt: 'asc' },
-  });
-  if (existing) return existing.id;
-
   try {
-    const created = await prisma.conversation.create({ data: { accountId, contactId } });
-    return created.id;
+    const { conversation } = await resolveConversation(accountId, contactId);
+    return { conversationId: conversation.id, contactId, contactCreated };
   } catch (err) {
-    if (isUniqueViolation(err)) {
-      const raced = await prisma.conversation.findFirst({
-        where: { accountId, contactId },
-        orderBy: { createdAt: 'asc' },
-      });
-      if (raced) return raced.id;
-    }
     console.error('[resolve-conversation] conversation create error:', err);
     throw new SendMessageError('db_error', 'Failed to resolve conversation', 500);
   }
