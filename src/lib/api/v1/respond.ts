@@ -107,15 +107,18 @@ export function okList<T>(items: T[], nextCursor: string | null): NextResponse {
  * send pipeline's `meta_error` / `whatsapp_not_configured`) — the
  * wire `code` is a free string, so any machine-meaningful value is
  * fine. `headers` is rarely needed; omit unless you have a
- * `Retry-After`-style set.
+ * `Retry-After`-style set. `metaCode` is Meta's own error number, sent as
+ * `meta_code` when Meta was the one that refused.
  */
 export function fail(
   code: string,
   message: string,
   status: number,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  metaCode?: number | null
 ): NextResponse {
-  return NextResponse.json({ error: { code, message } }, { status, headers });
+  const error = metaCode == null ? { code, message } : { code, message, meta_code: metaCode };
+  return NextResponse.json({ error }, { status, headers });
 }
 
 /**

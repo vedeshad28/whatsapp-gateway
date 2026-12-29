@@ -22,15 +22,31 @@ import {
   listWabaPhoneNumbers,
   requestSmbAppDataSync,
 } from '@/lib/whatsapp/meta-api';
+import { metaCodeOf } from '@/lib/whatsapp/meta-error';
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption';
 import { deriveRegistrationPin } from '@/lib/whatsapp/registration-pin';
+import { syncTemplates } from '@/lib/whatsapp/template-manage';
+
+export type ConnectAccountErrorCode =
+  | 'bad_request'
+  | 'invalid_pin' // typed PIN is not 6 digits
+  | 'signup_expired' // Meta would not exchange the signup code
+  | 'number_not_found' // the WhatsApp account has no number yet
+  | 'several_numbers'
+  | 'number_in_use' // connected to another account on this gateway
+  | 'meta_error';
 
 export class ConnectAccountError extends Error {
+  readonly code: ConnectAccountErrorCode;
   readonly status: number;
-  constructor(message: string, status: number) {
+  /** Meta's error number, when Meta was the one that refused. */
+  readonly metaCode: number | null;
+  constructor(code: ConnectAccountErrorCode, message: string, status: number, metaCode: number | null = null) {
     super(message);
     this.name = 'ConnectAccountError';
+    this.code = code;
     this.status = status;
+    this.metaCode = metaCode;
   }
 }
 
@@ -107,14 +123,15 @@ async function resolveCoexistencePhoneNumberId(wabaId: string, accessToken: stri
     numbers = await listWabaPhoneNumbers({ wabaId, accessToken });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown Meta API error';
-    throw new ConnectAccountError(`Meta API error: ${message}`, 400);
+    throw new ConnectAccountError('meta_error', `Meta API error: ${message}`, 400, metaCodeOf(err));
   }
   const [first, ...rest] = numbers;
   if (!first) {
-    throw new ConnectAccountError('No phone number was found on the connected WhatsApp account yet — try again in a minute.', 400);
+    throw new ConnectAccountError('number_not_found', 'No phone number was found on the connected WhatsApp account yet — try again in a minute.', 400);
   }
   if (rest.length > 0) {
     throw new ConnectAccountError(
+      'several_numbers',
       'This WhatsApp account has more than one phone number, so the one to link cannot be chosen automatically.',
       400
     );
@@ -139,10 +156,10 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
   let phoneNumberId = input.phoneNumberId;
 
   if ((!phoneNumberId && !(coexistence && wabaId)) || (!code && !accessTokenInput)) {
-    throw new ConnectAccountError("'phone_number_id' and either 'code' or 'access_token' are required", 400);
+    throw new ConnectAccountError('bad_request', "'phone_number_id' and either 'code' or 'access_token' are required", 400);
   }
   if (pin !== undefined && pin !== '' && !/^\d{6}$/.test(pin)) {
-    throw new ConnectAccountError('PIN must be exactly 6 digits', 400);
+    throw new ConnectAccountError('invalid_pin', 'PIN must be exactly 6 digits', 400);
   }
 
   let accessTokenPlain: string;
@@ -150,7 +167,7 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
     accessTokenPlain = await resolveAccessToken(code, accessTokenInput);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to exchange signup code';
-    throw new ConnectAccountError(message, 400);
+    throw new ConnectAccountError('signup_expired', message, 400, metaCodeOf(err));
   }
 
   if (!phoneNumberId && wabaId) {
@@ -162,6 +179,7 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
   });
   if (claimed) {
     throw new ConnectAccountError(
+      'number_in_use',
       'This WhatsApp phone number is already connected to another account on this gateway.',
       409
     );
@@ -172,7 +190,7 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
     phoneInfo = await verifyPhoneNumber({ phoneNumberId, accessToken: accessTokenPlain });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown Meta API error';
-    throw new ConnectAccountError(`Meta API error: ${message}`, 400);
+    throw new ConnectAccountError('meta_error', `Meta API error: ${message}`, 400, metaCodeOf(err));
   }
 
   const existing = await prisma.whatsappConfig.findUnique({ where: { accountId } });
@@ -180,6 +198,7 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
 
   let registeredAt: Date | null = existing?.registeredAt ?? null;
   let registrationError: string | null = null;
+  let registrationErrorCode: number | null = null;
   let registrationSkipped = false;
 
   // A coexistence number is already registered via the Business app; calling
@@ -203,6 +222,7 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
         registeredAt = new Date();
       } catch (err) {
         registrationError = err instanceof Error ? err.message : 'Unknown Meta API error';
+        registrationErrorCode = metaCodeOf(err);
       }
     }
   }
@@ -246,8 +266,18 @@ export async function connectAccount(accountId: string, input: ConnectAccountInp
       saved: true,
       registered: false,
       registration_error: registrationError,
+      registration_error_code: registrationErrorCode,
       phone_info: phoneInfo,
     };
+  }
+
+  // The number may sit on a different WhatsApp account than before, whose templates are not the saved ones.
+  if (wabaId) {
+    try {
+      await syncTemplates(accountId);
+    } catch (err) {
+      console.warn('[connect-account] template sync failed (non-fatal):', err);
+    }
   }
 
   return {

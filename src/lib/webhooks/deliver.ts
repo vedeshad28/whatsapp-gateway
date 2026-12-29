@@ -148,7 +148,7 @@ async function recordFailure(endpointId: string): Promise<void> {
             WHEN failure_count + 1 >= ${MAX_CONSECUTIVE_FAILURES} THEN false
             ELSE is_active
           END
-      WHERE id = ${endpointId}::uuid
+      WHERE id = ${endpointId}
     `;
   } catch (err) {
     console.error('[webhooks] record_webhook_failure failed for', endpointId, err);

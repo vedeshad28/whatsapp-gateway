@@ -14,6 +14,7 @@
 // ============================================================
 
 import { prisma } from '@/lib/db';
+import { metaCodeOf } from '@/lib/whatsapp/meta-error';
 import {
   sendTextMessage,
   sendTemplateMessage,
@@ -56,11 +57,14 @@ export const VALID_MESSAGE_TYPES = [
 export class SendMessageError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, message: string, status: number) {
+  /** Meta's error number, when Meta refused the message. */
+  readonly metaCode: number | null;
+  constructor(code: string, message: string, status: number, metaCode: number | null = null) {
     super(message);
     this.name = 'SendMessageError';
     this.code = code;
     this.status = status;
+    this.metaCode = metaCode;
   }
 }
 
@@ -262,12 +266,12 @@ export async function sendMessageToConversation(
 
   const contact = conversation.contact;
   if (!contact?.phone) {
-    throw new SendMessageError('bad_request', 'Contact phone number not found', 400);
+    throw new SendMessageError('invalid_phone', 'Contact phone number not found', 400);
   }
 
   const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
   if (!isValidE164(sanitizedPhone)) {
-    throw new SendMessageError('bad_request', 'Invalid phone number format', 400);
+    throw new SendMessageError('invalid_phone', 'Invalid phone number format', 400);
   }
 
   const config = await prisma.whatsappConfig.findUnique({ where: { accountId } });
@@ -434,7 +438,7 @@ export async function sendMessageToConversation(
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown Meta API error';
     console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
+    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502, metaCodeOf(err));
   }
 
   if (workingPhone !== sanitizedPhone) {

@@ -9,6 +9,8 @@
  * instead of a runtime rejection from Meta.
  */
 
+import { MetaApiError } from '@/lib/whatsapp/meta-error'
+
 const META_API_VERSION = 'v21.0'
 const META_API_BASE = `https://graph.facebook.com/${META_API_VERSION}`
 
@@ -37,9 +39,11 @@ interface MetaErrorResponse {
 
 async function throwMetaError(response: Response, fallback: string): Promise<never> {
   let message = fallback
+  let metaCode: number | null = null
   try {
     const data = (await response.json()) as MetaErrorResponse
     const err = data.error
+    if (typeof err?.code === 'number') metaCode = err.code
     if (err?.message) {
       const parts = [err.message]
       if (err.error_user_title) parts.push(err.error_user_title)
@@ -50,7 +54,7 @@ async function throwMetaError(response: Response, fallback: string): Promise<nev
   } catch {
     // response body wasn't JSON — keep the fallback
   }
-  throw new Error(message)
+  throw new MetaApiError(message, metaCode)
 }
 
 // ============================================================
@@ -230,7 +234,7 @@ export async function registerPhoneNumber(
   if (/already.*registered/i.test(message)) {
     return { success: true, alreadyRegistered: true }
   }
-  throw new Error(message)
+  throw new MetaApiError(message, data.error?.code ?? null)
 }
 
 export interface SubscribeWabaToAppArgs {

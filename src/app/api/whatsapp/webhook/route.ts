@@ -176,9 +176,8 @@ async function handleStatusUpdate(status: {
   recipient_id: string;
   errors?: Array<{ code: number; title: string; message?: string; error_data?: { details?: string } }>;
 }) {
-  // Human-readable failure reason, local-only — never added to the
-  // dispatchWebhookEvent payload below, which salon-saas's callback
-  // contract pins to exactly {whatsapp_message_id, conversation_id, status}.
+  // Human-readable failure reason, local-only. The callback below carries only
+  // Meta's error number (`error_code`, on failures): the receiver words it itself.
   const firstError = status.errors?.[0];
   const errorMessage =
     status.status === 'failed' && firstError
@@ -200,6 +199,7 @@ async function handleStatusUpdate(status: {
       whatsapp_message_id: status.id,
       conversation_id: msgRow.conversationId,
       status: status.status,
+      ...(status.status === 'failed' && firstError ? { error_code: firstError.code } : {}),
     });
 
     // Broadcast recipient status sync — best-effort, additive, never

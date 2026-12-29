@@ -129,7 +129,7 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     if (err instanceof SendMessageError) {
-      return fail(err.code, err.message, err.status);
+      return fail(err.code, err.message, err.status, undefined, err.metaCode);
     }
     return toApiErrorResponse(err);
   }

@@ -60,7 +60,7 @@ export async function POST(request: Request) {
       return ok(result);
     } catch (err) {
       if (err instanceof ConnectAccountError) {
-        return fail('bad_request', err.message, err.status);
+        return fail(err.code, err.message, err.status, undefined, err.metaCode);
       }
       throw err;
     }

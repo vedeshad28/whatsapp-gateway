@@ -36,7 +36,7 @@ export async function resolveConversationByPhone(
   const sanitized = sanitizePhoneForMeta(phone);
   if (!isValidE164(sanitized)) {
     throw new SendMessageError(
-      'bad_request',
+      'invalid_phone',
       "'to' must be a valid phone number in E.164 format (e.g. +14155550123)",
       400
     );

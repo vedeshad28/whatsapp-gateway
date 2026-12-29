@@ -175,7 +175,9 @@ export async function getCatalogStatuses(accountId: string, options: CatalogOpti
   const byName = new Map(rows.map((r) => [r.name, r]));
   return catalog.map(({ name, group }) => {
     const row = byName.get(name);
-    if (!row) return { name, group, status: 'MISSING', error: null };
+    // A draft with no error was never refused: it is only not on this WhatsApp account yet.
+    const neverRefused = row?.status?.toUpperCase() === 'DRAFT' && !row.submissionError && !row.rejectionReason;
+    if (!row || neverRefused) return { name, group, status: 'MISSING', error: null };
     return {
       name,
       group,

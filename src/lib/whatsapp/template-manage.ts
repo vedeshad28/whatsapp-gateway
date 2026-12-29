@@ -382,6 +382,35 @@ function extractSampleValues(
   return sv;
 }
 
+/** How long a just-submitted template may be missing from Meta's list before it counts as not there. */
+const NEW_TEMPLATE_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * Marks saved templates that Meta does not list as DRAFT, so they can be submitted again. Templates belong
+ * to a WhatsApp account, so after an account connects a different one its old approvals no longer count.
+ * Rows are kept, not deleted, because broadcasts refer to them.
+ */
+async function resetTemplatesMissingFromMeta(accountId: string, metaTemplates: MetaTemplate[]): Promise<number> {
+  const onMeta = new Set(metaTemplates.map((t) => `${t.name}|${t.language}`));
+  const rows = await prisma.messageTemplate.findMany({
+    where: { accountId },
+    select: { id: true, name: true, language: true, status: true, lastSubmittedAt: true },
+  });
+  const cutoff = Date.now() - NEW_TEMPLATE_GRACE_MS;
+  const stale = rows.filter(
+    (r) =>
+      r.status?.toUpperCase() !== 'DRAFT' &&
+      !onMeta.has(`${r.name}|${r.language}`) &&
+      (!r.lastSubmittedAt || r.lastSubmittedAt.getTime() < cutoff)
+  );
+  if (stale.length === 0) return 0;
+  await prisma.messageTemplate.updateMany({
+    where: { accountId, id: { in: stale.map((r) => r.id) } },
+    data: { status: 'DRAFT', metaTemplateId: null, qualityScore: null, rejectionReason: null, submissionError: null },
+  });
+  return stale.length;
+}
+
 export async function syncTemplates(accountId: string) {
   const config = await prisma.whatsappConfig.findUnique({ where: { accountId } });
   if (!config) throw new TemplateManageError('bad_request', 'WhatsApp not configured for this account.', 400);
@@ -462,12 +491,17 @@ export async function syncTemplates(accountId: string) {
     }
   }
 
+  // A partial list can't prove a template is missing.
+  const truncated = pageCount >= PAGE_CAP && nextUrl !== null;
+  const reset = truncated ? 0 : await resetTemplatesMissingFromMeta(accountId, metaTemplates);
+
   return {
     success: errors.length === 0,
     total: metaTemplates.length,
     inserted,
     updated,
+    reset,
     errors,
-    truncated: pageCount >= PAGE_CAP && nextUrl !== null,
+    truncated,
   };
 }

@@ -18,11 +18,15 @@ const metaMock = vi.hoisted(() => ({
   requestSmbAppDataSync: vi.fn(),
 }));
 
+const syncTemplates = vi.hoisted(() => vi.fn());
+
 vi.mock('@/lib/db', () => ({ prisma: prismaMock }));
+vi.mock('@/lib/whatsapp/template-manage', () => ({ syncTemplates }));
 vi.mock('@/lib/whatsapp/meta-api', () => metaMock);
 vi.mock('@/lib/whatsapp/encryption', () => ({ encrypt: (s: string) => `enc:${s}`, decrypt: (s: string) => s }));
 
 import { connectAccount } from './connect-account';
+import { MetaApiError } from './meta-error';
 import { deriveRegistrationPin } from './registration-pin';
 
 const KEY = 'ab'.repeat(32);
@@ -115,6 +119,37 @@ describe('connectAccount registration', () => {
     expect(metaMock.listWabaPhoneNumbers).toHaveBeenCalledWith({ wabaId: 'W1', accessToken: 'long' });
     expect(metaMock.registerPhoneNumber).not.toHaveBeenCalled();
     expect(metaMock.requestSmbAppDataSync).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ success: true });
+  });
+
+  it('reports why Meta refused to register the number', async () => {
+    metaMock.registerPhoneNumber.mockRejectedValue(new MetaApiError('PIN Mismatch', 133005));
+
+    const result = await connectAccount('acc1', { phoneNumberId: 'PN1', wabaId: 'W1', code: 'c', accessToken: '' });
+
+    expect(result).toMatchObject({ success: false, registration_error_code: 133005 });
+  });
+
+  it('names an expired signup and a number that is in use', async () => {
+    const input = { phoneNumberId: 'PN1', wabaId: 'W1', code: 'c', accessToken: '' };
+    metaMock.exchangeCodeForToken.mockRejectedValueOnce(new MetaApiError('code expired', 100));
+    await expect(connectAccount('acc1', input)).rejects.toMatchObject({ code: 'signup_expired', metaCode: 100 });
+
+    prismaMock.whatsappConfig.findFirst.mockResolvedValue({ id: 'other' });
+    await expect(connectAccount('acc1', input)).rejects.toMatchObject({ code: 'number_in_use', status: 409 });
+  });
+
+  it('refreshes the saved templates from the connected WhatsApp account', async () => {
+    await connectAccount('acc1', { phoneNumberId: 'PN1', wabaId: 'W2', code: 'c', accessToken: '' });
+
+    expect(syncTemplates).toHaveBeenCalledWith('acc1');
+  });
+
+  it('still connects when the template refresh fails', async () => {
+    syncTemplates.mockRejectedValueOnce(new Error('Meta is down'));
+
+    const result = await connectAccount('acc1', { phoneNumberId: 'PN1', wabaId: 'W1', code: 'c', accessToken: '' });
+
     expect(result).toMatchObject({ success: true });
   });
 
