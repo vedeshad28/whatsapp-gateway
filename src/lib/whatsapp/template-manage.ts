@@ -28,6 +28,7 @@ import {
   type TemplatePayload,
 } from '@/lib/whatsapp/template-validators';
 import { buildAuthenticationMetaPayload, buildMetaTemplatePayload } from '@/lib/whatsapp/template-components';
+import { isAlreadyOnMeta } from '@/lib/whatsapp/meta-error';
 import { ensureImageHeaderHandle } from '@/lib/whatsapp/template-header-handle';
 import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize';
 import type { TemplateButton, TemplateSampleValues } from '@/types';
@@ -123,7 +124,10 @@ export async function submitTemplate(accountId: string, payload: TemplatePayload
           accountId_name_language: { accountId, name: payload.name, language: payload.language ?? 'en_US' },
         },
         create: buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
-        update: buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
+        // Meta already has this template, so what is saved about it is still right.
+        update: isAlreadyOnMeta(message)
+          ? {}
+          : buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
       });
       const isRateLimit = /\b429\b/.test(message);
       throw new TemplateManageError(
@@ -189,7 +193,10 @@ export async function submitAuthenticationTemplate(
       await prisma.messageTemplate.upsert({
         where: { accountId_name_language: { accountId, name: opts.name, language: opts.language } },
         create: buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
-        update: buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
+        // Meta already has this template, so what is saved about it is still right.
+        update: isAlreadyOnMeta(message)
+          ? {}
+          : buildRow(accountId, payload, { status: 'DRAFT', metaTemplateId: null, submissionError: message }),
       });
       throw new TemplateManageError('meta_error', message, 502);
     }
@@ -477,10 +484,15 @@ export async function syncTemplates(accountId: string) {
     try {
       const existing = await prisma.messageTemplate.findFirst({
         where: { accountId, name: t.name, language: t.language },
-        select: { id: true },
+        select: { id: true, status: true, submissionError: true },
       });
       if (existing) {
-        await prisma.messageTemplate.update({ where: { id: existing.id }, data });
+        // Meta lists it, so an earlier failed submit is over. A failed edit is kept: it still applies.
+        const submitIsOver = existing.status?.toUpperCase() === 'DRAFT' || isAlreadyOnMeta(existing.submissionError);
+        await prisma.messageTemplate.update({
+          where: { id: existing.id },
+          data: submitIsOver ? { ...data, submissionError: null } : data,
+        });
         updated++;
       } else {
         await prisma.messageTemplate.create({ data });

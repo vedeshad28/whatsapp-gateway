@@ -24,6 +24,7 @@ import {
   syncTemplates,
   TemplateManageError,
 } from '@/lib/whatsapp/template-manage';
+import { isAlreadyOnMeta } from '@/lib/whatsapp/meta-error';
 import type { TemplatePayload } from '@/lib/whatsapp/template-validators';
 
 export const BOOKING_TEMPLATE_LANGUAGE = 'en';
@@ -200,6 +201,15 @@ export async function getBookingTemplateStatuses(
   });
 }
 
+/** Picks up Meta's status for a template that turned out to be there already. */
+export async function refreshAfterDuplicate(accountId: string): Promise<void> {
+  try {
+    await syncTemplates(accountId);
+  } catch (e) {
+    console.warn('[templates] could not refresh after a duplicate submit:', e instanceof Error ? e.message : e);
+  }
+}
+
 /**
  * Submits every booking template this account doesn't have yet. Safe to call repeatedly: it first
  * pulls the account's templates from Meta (so nothing is created twice), only submits missing ones
@@ -219,13 +229,17 @@ export async function provisionBookingTemplates(
     return !s || s.status === 'MISSING' || s.status === 'DRAFT';
   };
   const failures = new Map<string, string>();
+  let alreadyOnMeta = false;
 
   const attempt = async (name: string, submit: () => Promise<unknown>) => {
     if (!needsSubmit(name)) return;
     try {
       await submit();
     } catch (e) {
-      failures.set(name, e instanceof TemplateManageError || e instanceof Error ? e.message : 'Submit failed');
+      const message = e instanceof TemplateManageError || e instanceof Error ? e.message : 'Submit failed';
+      // Sent a moment ago by someone else, for example the salon's own "Send for approval": not a failure.
+      if (isAlreadyOnMeta(message)) alreadyOnMeta = true;
+      else failures.set(name, message);
     }
   };
 
@@ -239,6 +253,7 @@ export async function provisionBookingTemplates(
   for (const payload of buildBookingUtilityTemplates(options)) {
     await attempt(payload.name, () => submitTemplate(accountId, payload));
   }
+  if (alreadyOnMeta) await refreshAfterDuplicate(accountId);
 
   return (await getBookingTemplateStatuses(accountId, options.wording)).map((s) => ({
     ...s,

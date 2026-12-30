@@ -24,8 +24,10 @@ import {
   BOOKING_TEMPLATE_LANGUAGE,
   buildBookingUtilityTemplates,
   OTP_EXPIRY_MINUTES,
+  refreshAfterDuplicate,
   type BookingTemplateOptions,
 } from '@/lib/whatsapp/booking-templates';
+import { isAlreadyOnMeta } from '@/lib/whatsapp/meta-error';
 import {
   isDryRun,
   submitAuthenticationTemplate,
@@ -121,6 +123,9 @@ function friendlyError(message: string | null): string | null {
   if (PERMISSION_DENIED.test(message)) {
     return "WhatsApp hasn't allowed Parlomate to create templates on this account yet. Try again later or create it in WhatsApp Manager.";
   }
+  if (isAlreadyOnMeta(message)) {
+    return 'WhatsApp already has this template. Press Refresh status in a few minutes to see where it stands.';
+  }
   return message;
 }
 
@@ -209,6 +214,7 @@ export async function submitCatalogTemplates(
 
   const before = new Map((await getCatalogStatuses(accountId, options)).map((s) => [s.name, s]));
   const failures = new Map<string, string>();
+  let alreadyOnMeta = false;
 
   for (const name of new Set(names)) {
     const current = before.get(name);
@@ -216,9 +222,13 @@ export async function submitCatalogTemplates(
     try {
       await byName.get(name)!.submit(accountId);
     } catch (e) {
-      failures.set(name, e instanceof Error ? e.message : 'Submit failed');
+      const message = e instanceof Error ? e.message : 'Submit failed';
+      // Sent a moment ago by someone else, for example the automatic setup after connecting: not a failure.
+      if (isAlreadyOnMeta(message)) alreadyOnMeta = true;
+      else failures.set(name, message);
     }
   }
+  if (alreadyOnMeta) await refreshAfterDuplicate(accountId);
 
   return (await getCatalogStatuses(accountId, options)).map((s) => ({
     ...s,

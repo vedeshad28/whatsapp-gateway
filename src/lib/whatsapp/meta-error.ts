@@ -8,6 +8,11 @@ export class MetaApiError extends Error {
   }
 }
 
+/** Meta refused a new template because the account already has one with that name and language. */
+export function isAlreadyOnMeta(message: string | null | undefined): boolean {
+  return !!message && /subcode 2388024|content in this language already exists/i.test(message);
+}
+
 /** Meta's error number from any thrown value, or null when there is none. */
 export function metaCodeOf(err: unknown): number | null {
   return err instanceof MetaApiError ? err.metaCode : null;

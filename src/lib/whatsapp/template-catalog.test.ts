@@ -35,6 +35,9 @@ import {
   submitCatalogTemplates,
 } from './template-catalog';
 
+const DUPLICATE =
+  'Invalid parameter — Content in this language already exists — There is already English content for this template. — subcode 2388024';
+
 function stored(rows: Array<{ name: string; status?: string | null; submissionError?: string | null }>) {
   prismaMock.messageTemplate.findMany.mockResolvedValue(
     rows.map((r) => ({ status: null, submissionError: null, rejectionReason: null, ...r })),
@@ -214,6 +217,30 @@ describe('submitCatalogTemplates', () => {
     expect(manageMock.submitTemplate).toHaveBeenCalledTimes(2);
     expect(statuses.find((s) => s.name === 'booking_declined')?.error).toMatch(/hasn't allowed Parlomate/);
     expect(statuses.find((s) => s.name === 'booking_cancelled')?.error).toBeNull();
+  });
+
+  it('does not report a template Meta already has as a failure', async () => {
+    manageMock.submitTemplate.mockRejectedValue(new Error(DUPLICATE));
+    prismaMock.messageTemplate.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ name: 'booking_declined', status: 'PENDING', submissionError: null, rejectionReason: null }]);
+
+    const statuses = await submitCatalogTemplates('acc1', ['booking_declined']);
+
+    expect(manageMock.syncTemplates).toHaveBeenCalledTimes(2);
+    expect(statuses.find((s) => s.name === 'booking_declined')).toMatchObject({ status: 'PENDING', error: null });
+  });
+
+  it('says what to do when that template is not in the list from Meta yet', async () => {
+    manageMock.submitTemplate.mockRejectedValue(new Error(DUPLICATE));
+    manageMock.syncTemplates.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Meta is down'));
+    prismaMock.messageTemplate.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ name: 'booking_declined', status: 'DRAFT', submissionError: DUPLICATE, rejectionReason: null }]);
+
+    const statuses = await submitCatalogTemplates('acc1', ['booking_declined']);
+
+    expect(statuses.find((s) => s.name === 'booking_declined')?.error).toMatch(/already has this template.*Refresh status/);
   });
 
   it('reports a clear error for the invoice template when the public URL is not configured', async () => {

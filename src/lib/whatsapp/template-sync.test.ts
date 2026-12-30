@@ -54,6 +54,26 @@ describe('syncTemplates', () => {
     });
   });
 
+  it('clears the error of a second submit once Meta lists the template', async () => {
+    metaReturns(['booking_confirmed']);
+    prismaMock.messageTemplate.findMany.mockResolvedValue([]);
+    prismaMock.messageTemplate.findFirst.mockResolvedValue({ id: '1', status: 'PENDING', submissionError: 'x — subcode 2388024' });
+
+    await syncTemplates('acc1');
+
+    expect(prismaMock.messageTemplate.update.mock.calls[0]?.[0].data).toMatchObject({ status: 'APPROVED', submissionError: null });
+  });
+
+  it('keeps the error of a failed edit, which Meta\'s list says nothing about', async () => {
+    metaReturns(['booking_confirmed']);
+    prismaMock.messageTemplate.findMany.mockResolvedValue([]);
+    prismaMock.messageTemplate.findFirst.mockResolvedValue({ id: '1', status: 'APPROVED', submissionError: 'Edit refused' });
+
+    await syncTemplates('acc1');
+
+    expect(prismaMock.messageTemplate.update.mock.calls[0]?.[0].data).not.toHaveProperty('submissionError');
+  });
+
   it('leaves a template submitted moments ago alone', async () => {
     metaReturns([]);
     prismaMock.messageTemplate.findMany.mockResolvedValue([row('1', 'invoice_ready_v3', 'PENDING', new Date())]);
